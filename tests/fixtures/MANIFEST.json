@@ -1,0 +1,28 @@
+{
+  "captured_at": "2026-10-30T14:13:34",
+  "duration_s": 312.63,
+  "stop_reason": "done",
+  "ros_domain_id": "99",
+  "topics": {
+    "status": "/diag/status",
+    "event": "/diag/event",
+    "vfh": "/diag/vfh",
+    "nav": "/diag/nav",
+    "task": "/supermarket_sorting/task",
+    "global_map": "/supermarket_sorting/global_map"
+  },
+  "counts": {
+    "status": 1340,
+    "event": 36,
+    "vfh": 0,
+    "nav": 0,
+    "task": 2,
+    "global_map": 1
+  },
+  "format": "每行一条消息的原始 JSON payload（String.data）",
+  "curation": {
+    "task.jsonl": "仅保留本局（1 件）任务消息；启动前残留的上一局 5 件任务另存为 task_5items_sample.jsonl",
+    "status_start": "本局收到任务后开始发布，覆盖全局盘点→抓取→配送→done 全过程",
+    "vfh_nav": "本局未产生 /diag/vfh 与 /diag/nav 消息（对应文件为空），后续按需补采"
+  }
+}

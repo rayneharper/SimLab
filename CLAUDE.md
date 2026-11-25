@@ -1,0 +1,133 @@
+# SimLab 项目说明
+
+> 智慧零售仿真实验编排与观测平台（软件工程课程大作业）
+> 本文件是 Claude Code 的项目级指令，每次会话开始时自动读取。
+
+## 项目定位
+
+把现有仿真 Client 当作**虚拟机器人控制器黑盒**，在 Ubuntu 宿主机上构建
+"实验编排 + 实时监控 + 结果判定 + 数据沉淀 + 批量压测"的桌面系统。
+
+- 不修改 MuJoCo、不修改 Client 主控算法、不修改镜像内代码
+- 只通过 ROS2 话题与被测系统交互
+- 交付形态：PyQt5 GUI（宿主）+ 无头 CLI + SQLite + 归档目录
+
+## 环境事实（已实测）
+
+- 宿主 Ubuntu 22.04，ROS2 Humble 位于 `/opt/ros/humble`
+  - **必须 `source /opt/ros/humble/setup.bash` 后**才能 `import rclpy`
+- 宿主**未安装** `rmw_cyclonedds_cpp`；宿主默认 RMW（FastRTPS）在
+  `ROS_DOMAIN_ID=99` 下可与容器（CycloneDDS）互通，已验证可见全部话题
+  - 不要 export `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`，会导致 rclpy 启动失败
+- 一律使用 `/usr/bin/python3`（3.10）；**禁止使用 conda / 其他 Python**
+- PyQt5 已安装（系统 Python）；GUI 在宿主运行
+- 仿真镜像：
+  - `supermarket_sorting:server`（MuJoCo 物理仿真 + 订单 + 传感器）
+  - `challengecup_submit:client`（客户端代码；与宿主 baseline 的
+    `supermarket_sorting_client.py` 内容一致）
+- 资源：4×RTX3090，但多数被其他用户占用，批量必须**串行**；每局 Server 约 4GB 显存
+- Client 镜像 entrypoint 会 source ROS，CMD 为 `sleep infinity`；启动时用
+  `bash -lc '...'` 执行命令
+
+## 关键接口（被测系统发布）
+
+| 话题 | 类型 | 频率 | 说明 |
+|------|------|------|------|
+| `/diag/status` | String(JSON) | 5 Hz | 主状态源（**仅在收到任务后发布**） |
+| `/diag/event` | String(JSON) | 事件 | 抓取/掉落/锁定/IK 等离散事件（判定主依据） |
+| `/diag/vfh` | String(JSON) | ~10 Hz | VFH 遥测（可选） |
+| `/diag/nav` | String(JSON) | 事件 | A* 导航遥测（可选） |
+| `/supermarket_sorting/task` | String(JSON) | 事件 | 本局订单（发布端 RELIABLE + TRANSIENT_LOCAL） |
+| `/supermarket_sorting/global_map` | String(JSON) | 事件 | 全局盘点结果 |
+| `/scan` | LaserScan | 12 Hz | 雷达 |
+| `/joint_states` | JointState | 高频 | 关节（UI 需降采样） |
+
+### 必须遵守的接口语义
+
+- **启动顺序**：Client 的任务订阅是 VOLATILE，必须先订阅、后由 Server 发布。
+  编排器必须等 Client 订阅就绪再启动 Server；实测最可靠的判据是
+  `ros2 topic info -v /supermarket_sorting/task` 出现 1 个订阅者。
+  `[TaskScheduler] 等待任务下发` 日志只在 tick 收到 odom/joint 数据后才可能打印，
+  Server 未启动时不会出现，不能作为唯一门闩。
+- **`/diag/status` 在接单前不存在**，不能用它判断"Client 已就绪"。
+- `task_progress` 有两种格式：`"3/5"` 与 `"OK:3 Fail:1 All:5"`（有失败时）。
+- **失败任务也会标记 completed 并让进度递增**；单件成败必须依据
+  `/diag/event` 的 `grasp_success` / `grasp_failed_empty_gripper` /
+  `drop_detected` / `direct_target_timeout`。
+- **原始 `/diag/event` 消息不带时间戳**（诊断节点落盘时才补 `t`/`tick`）；
+  桥用接收时间 `rx_mono` 记录顺序，判定与 UI 不要依赖消息内的 `t`。
+- `phase == "done"` 可以在存在失败任务时到达；单局成功还需 `OK == All`。
+
+## 关键路径
+
+- 只读参考代码：`/work/wuyuxuan/baseline/`（**禁止修改**）
+  - `plot_trajectory.py`：场景几何常量（ARENA / SHELVES / ZONE / 配送台 / 起点）
+  - `diag/diag_node.py`：话题订阅与落盘实现思路
+  - `diag/analyzer.py`：指标与相位统计口径
+  - `perception/`：检测节点（只读）
+- 运行时 XML：`/work/wuyuxuan/baseline/runtime/retail_competition_ros2_runtime.xml`
+  （Server 启动时写入，含本次随机障碍物位姿，可用于轨迹图）
+- 仿真启动配方：`/home/wuyuxuan/桌面/新建文件夹/新仿真启动步骤.md`
+- 诊断系统说明：`/home/wuyuxuan/桌面/新建文件夹/诊断系统架构文档.md`
+
+## 启动仿真的关键参数
+
+- `ROS_DOMAIN_ID=99`、`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`（仅容器内）
+- Server 必须带 `--network host --ipc host --gpus all`
+- 演示局：`SUPERMARKET_HEADLESS=0` + `DISPLAY` + `/tmp/.X11-unix` 挂载（需
+  `xhost +local:docker`）
+- 批量局：`SUPERMARKET_HEADLESS=1` + `MUJOCO_GL=egl`，但
+  `SUPERMARKET_ENABLE_RENDER=1` 必须保留（Client 感知依赖相机图像）
+- 订单用 body 名（`product_001` 等）才是"每品类 1 件"；写品类名会带出整类 5 件
+- 3DGS 缓存卷：`supermarket_sorting_cache`
+
+## 工程约束
+
+- 不修改 `/work/wuyuxuan/baseline`、不修改镜像内代码
+- 每局使用唯一 compose project 名，结束必须 `down` 并归档日志
+- 批量必须串行（同一 DDS domain 并行会话题串线）
+- ROS 回调不得直接操作 Qt 控件；UI 通过 `QTimer` 拉取线程安全快照
+- 提交前必须通过 `pytest`
+- 长仿真（真实单局 5–70 分钟）不要用 sleep 等待；使用后台运行 + 轮询日志条件
+
+## 判定口径（写入文档与代码）
+
+- 单局：`done` 且 `OK == All` → success；`done` 但有失败 → partial；
+  超时 → timeout；容器退出 → crashed；用户停止 → aborted
+- 单件：以 `/diag/event` 事件为准，不以 `task_progress` 递增为准
+- 回归测试断言"结果与路径长度区间"，不断言耗时精确相等
+
+## 目录结构（目标）
+
+```
+simlab/
+├── main.py
+├── compose.yaml
+├── CLAUDE.md
+├── ui/            # PyQt5 页面
+├── core/          # ros_bridge / telemetry / episode / judge / metrics
+├── storage/       # schema.sql / dao.py
+├── launcher/      # docker compose 封装
+├── tools/         # capture_samples / smoke 脚本
+├── tests/         # 单元 / 契约 / 冒烟 / 回归
+└── runs/          # 归档（git 忽略）
+```
+
+## 当前进度
+
+- [x] 项目目录与 git 初始化
+- [x] Step 1：契约样本采集（`tools/capture_samples.py` + `tests/fixtures/`，
+      含一局完整 1 件订单：status/event/task/global_map）
+- [x] Step 2：ROS Bridge（`core/ros_bridge.py`，13 项单测 + 无 GPU 集成冒烟
+      `tools/fake_publisher.py`，已验证连接/断线/重连）
+- [x] Step 3：数据层（`storage/schema.sql` + `dao.py`，14 项单测；用 Step 1
+      真实样本灌库验证：1340 条 telemetry / 36 条事件 / 1 任务 / CSV 导出）
+- [x] Step 4：最小 Live 页（`ui/scene.py` + `ui/live_page.py` + `ui/main_window.py`
+      + `main.py`；`--fake` 由 `core/replay_source.py` 离线回放；42 项单测全绿，
+      `tools/ui_smoke.py` 离屏截图验证）
+- [x] 真实 1 件局联调（`tools/live_smoke.py`）：status 5.0Hz、`done` + `1/1`、
+      36 事件、轨迹 349 点、0 解析错误；停止 Client 后 2.1s 显示断线且不崩溃。
+      证据归档：`runs/live_smoke_20261126/`（summary.json + 全程截图）
+- [ ] Step 5：编排器 MVP
+- [ ] Step 6：判定 + 归档 + 落库
+- [ ] Step 7：Results 页（及格线 v0.1-pass）
