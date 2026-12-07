@@ -90,6 +90,25 @@
 - 提交前必须通过 `pytest`
 - 长仿真（真实单局 5–70 分钟）不要用 sleep 等待；使用后台运行 + 轮询日志条件
 
+## Step 5 编排器事实（2026-12-07 实测）
+
+- **GPU 映射**：compose 里 `device_ids: ["3"]` 选中的卡进入容器后编号恒为 0，
+  因此 `CUDA_VISIBLE_DEVICES` 必须写 `"0"`；写物理编号会报
+  `No CUDA GPUs are available`。
+- **Client 日志位置**：启动脚本把输出重定向到
+  `/workspace/baseline/logs/root_client.log`（宿主 `baseline/logs/`），
+  所以 `docker compose logs client` 为空；归档时从宿主该文件回填。
+- **完成信号**：`ros2 topic echo` 遇到不存在的话题会立即退出，必须重试等待
+  `/diag/status` 出现；`phase=="done"` 仅用于结束本局，成败判定留给 Step 6。
+- **SIGINT 的线程陷阱**：`Thread.join()` 被 Ctrl+C 打断后 `is_alive()` 会误报
+  False、`join()` 立即返回；episode 用独立 `_finished` 事件等待收尾，
+  不要用 join 语义判断线程是否结束。
+- **compose 版本**：v5.1.4，`deploy.resources.reservations.devices` 在非 swarm
+  的 `docker compose up` 下可用；每局唯一 project，结束 `down --remove-orphans`，
+  保留缓存卷。
+- `tools/episode_smoke.py` 是 Step 5 的验收入口，做完后归档到 `runs/<run_id>/`：
+  `client.log` / `server.log` / `runtime.xml` / `episode.json` / `episode.log`。
+
 ## 判定口径（写入文档与代码）
 
 - 单局：`done` 且 `OK == All` → success；`done` 但有失败 → partial；
@@ -128,6 +147,9 @@ simlab/
 - [x] 真实 1 件局联调（`tools/live_smoke.py`）：status 5.0Hz、`done` + `1/1`、
       36 事件、轨迹 349 点、0 解析错误；停止 Client 后 2.1s 显示断线且不崩溃。
       证据归档：`runs/live_smoke_20261126/`（summary.json + 全程截图）
-- [ ] Step 5：编排器 MVP
+- [x] Step 5：编排器 MVP（`compose.yaml` + `launcher/compose.py` +
+      `launcher/ros_probe.py` + `core/episode.py` + `tools/episode_smoke.py`；
+      真实 1 件局 `Running→Archived`，日志/运行时 XML 归档 `runs/<run_id>/`；
+      失败路径已验证：删 Server→Failed、Ctrl+C→Aborted，均无残留容器；62 项单测）
 - [ ] Step 6：判定 + 归档 + 落库
 - [ ] Step 7：Results 页（及格线 v0.1-pass）

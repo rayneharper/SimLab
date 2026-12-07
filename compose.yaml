@@ -1,0 +1,88 @@
+# SimLab 单局容器编排（Step 5）
+#
+# 每局由 launcher/compose.py 用 `-p simlab_<时间戳>_<seed>` 指定唯一 project。
+# 两阶段启动：先 `up -d client`，等就绪探针看到任务订阅者，再 `up -d server`。
+#
+# 关键坑（已实测）：
+# - Client entrypoint 会 source ROS 并 exec "$@"，覆盖 command 即可执行启动脚本。
+# - `--gpus device=N`（compose 里是 device_ids）后容器内只剩一张卡，统一编号为
+#   0；因此 CUDA_VISIBLE_DEVICES 固定写 0，写物理编号会报
+#   "No CUDA GPUs are available"。
+# - Server 的命令里 `source` 必须在当前 shell 前台执行，后台拷贝循环放
+#   `{ ...; }` 分组；照抄旧文档把 `&` 直接放在 source 后会 ModuleNotFoundError。
+# - 缓存卷 supermarket_sorting_cache 必须保留，结束只用 down，不要 down -v。
+
+services:
+  client:
+    image: ${SIMLAB_CLIENT_IMAGE:-challengecup_submit:client}
+    network_mode: host
+    ipc: host
+    environment:
+      ROS_DOMAIN_ID: "${SIMLAB_ROS_DOMAIN_ID:-99}"
+      RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
+    volumes:
+      - "${SIMLAB_BASELINE:-/work/wuyuxuan/baseline}:/workspace/baseline:rw"
+    command:
+      - bash
+      - -lc
+      - >-
+        cd /workspace/baseline &&
+        ./scripts/run_ROOT_noaruco.sh
+        > /workspace/baseline/logs/root_client.log 2>&1
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  server:
+    image: ${SIMLAB_SERVER_IMAGE:-supermarket_sorting:server}
+    network_mode: host
+    ipc: host
+    environment:
+      DISPLAY: "${SIMLAB_DISPLAY:-:2}"
+      ROS_DOMAIN_ID: "${SIMLAB_ROS_DOMAIN_ID:-99}"
+      RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
+      MUJOCO_GL: "${SIMLAB_MUJOCO_GL:-glfw}"
+      SUPERMARKET_HEADLESS: "${SIMLAB_HEADLESS:-0}"
+      SUPERMARKET_ENABLE_RENDER: "1"
+      SUPERMARKET_ENABLE_LIDAR: "1"
+      SUPERMARKET_USE_GS: "${SIMLAB_USE_GS:-1}"
+      SUPERMARKET_RANDOMIZE: "${SIMLAB_RANDOMIZE:-1}"
+      SUPERMARKET_RANDOMIZE_OBSTACLES: "${SIMLAB_RANDOMIZE_OBSTACLES:-1}"
+      SUPERMARKET_SEED: "${SIMLAB_SEED:-23}"
+      SUPERMARKET_TASKS: "${SIMLAB_TASKS:-product_001}"
+      TORCH_EXTENSIONS_DIR: /root/.cache/torch_extensions
+      TORCHINDUCTOR_CACHE_DIR: /root/.cache/torch_inductor
+      TRITON_CACHE_DIR: /root/.cache/triton
+      CUDA_CACHE_PATH: /root/.cache/nv/ComputeCache
+      TORCH_CUDA_ARCH_LIST: "8.6"
+      # 见文件头：device_ids 选中一张卡后，容器内编号恒为 0
+      CUDA_VISIBLE_DEVICES: "0"
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - "${SIMLAB_BASELINE:-/work/wuyuxuan/baseline}/runtime:/runtime:rw"
+      - supermarket_sorting_cache:/root/.cache
+    command:
+      - bash
+      - -lc
+      - >-
+        cd /workspace/supermarket_sorting_task &&
+        source /opt/ros/humble/setup.bash &&
+        { (while [ ! -f /tmp/retail_competition_ros2_runtime.xml ]; do sleep 2; done;
+        cp /tmp/retail_competition_ros2_runtime.xml
+        /runtime/retail_competition_ros2_runtime.xml) &
+        python3 examples/supermarket_sorting/supermarket_sorting_server.py; }
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${SIMLAB_GPU_DEVICE:-0}"]
+              capabilities: [gpu]
+
+volumes:
+  supermarket_sorting_cache:
+    external: true
