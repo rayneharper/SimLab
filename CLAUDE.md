@@ -109,6 +109,29 @@
 - `tools/episode_smoke.py` 是 Step 5 的验收入口，做完后归档到 `runs/<run_id>/`：
   `client.log` / `server.log` / `runtime.xml` / `episode.json` / `episode.log`。
 
+## Step 6 判定/落库事实（2026-12-09 实测）
+
+- `core/judge.py`：纯逻辑判定。单件以 `/diag/event` 为准；单局
+  `Archived + phase=done + OK==All` → success，有失败件 → partial；
+  `Failed(run timeout)` → timeout，`Failed(server exited)` → crashed；
+  `Aborted` → aborted。同品类多件按 `order → xyz 最近 → 活跃件 → FIFO`
+  归属（v1 约定）。
+- `core/recorder.py`：按 0.1s 轮询快照；telemetry 以 `status_count` 去重、
+  事件按 `seq` 增量写 SQLite；结束时写 `runs/<id>/status.jsonl`、
+  `event.jsonl`、`tasks.json`、`summary.json`，并写 `simlab.db`（项目根，
+  gitignore）。
+- **启动时序（关键坑）**：RosBridge 自身会订阅 `/supermarket_sorting/task`，
+  若在 Client 就绪前启动，就绪探针会把它当成 Client（实测 **1.3s 误判
+  ClientReady**），导致 Server 先于 Client 订阅启动、任务可能丢失。
+  **必须等 `ClientReady` 后再启动 RosBridge**；其 task QoS 是
+  TRANSIENT_LOCAL，晚订阅仍能收到任务。
+- 真实证据（seed=23、product_001）：
+  - `runs/20261209_134445_23`：**success**，1/1，465.9s，路径 16.41m；
+  - `runs/20261209_134326_23`：**crashed**（运行中外部 down），60.5s；
+  - `runs/20261209_135250_23`：**aborted**（Ctrl+C），24.4s；
+  - 三次均无残留容器；DB 位于 `simlab.db`。
+- 单测 **83 passed**（judge 15 + recorder 6 + 原有 62）。
+
 ## 判定口径（写入文档与代码）
 
 - 单局：`done` 且 `OK == All` → success；`done` 但有失败 → partial；
@@ -151,5 +174,7 @@ simlab/
       `launcher/ros_probe.py` + `core/episode.py` + `tools/episode_smoke.py`；
       真实 1 件局 `Running→Archived`，日志/运行时 XML 归档 `runs/<run_id>/`；
       失败路径已验证：删 Server→Failed、Ctrl+C→Aborted，均无残留容器；62 项单测）
-- [ ] Step 6：判定 + 归档 + 落库
+- [x] Step 6：判定 + 归档 + 落库（`core/judge.py` + `core/recorder.py`；
+      `episode_smoke.py` 接入采集/判定/写库；真实 success/crashed/aborted
+      三路径验证，`simlab.db` 三行；83 项单测）
 - [ ] Step 7：Results 页（及格线 v0.1-pass）

@@ -28,6 +28,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.episode import Episode  # noqa: E402
+from core.recorder import Recorder  # noqa: E402
+from core.ros_bridge import RosBridge  # noqa: E402
+from storage.dao import Storage  # noqa: E402
 
 STATUS_TOPIC = "/diag/status"
 
@@ -121,6 +124,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--timeout", type=float, default=40 * 60, help="Running 超时（秒）")
     parser.add_argument("--readiness-timeout", type=float, default=180.0)
     parser.add_argument("--runs-root", default=str(PROJECT_ROOT / "runs"))
+    parser.add_argument("--db", default=str(PROJECT_ROOT / "simlab.db"),
+                        help="SQLite 落库路径（默认项目根 simlab.db）")
     return parser.parse_args(argv)
 
 
@@ -150,12 +155,44 @@ def main(argv: list[str] | None = None) -> int:
         finish_condition=watcher.is_done,
     )
 
+    # 采集链路：ClientReady 后再启动 RosBridge，避免本进程的 task 订阅
+    # 污染就绪探针（否则探针会把 SimLab 自己当成 Client，Server 提前启动，
+    # 而 Client 的 VOLATILE 订阅可能错过任务）。
+    storage = Storage(args.db)
+    bridge = RosBridge(domain_id=99)
+    bridge_state = {"started": False, "error": None}
+
+    def ensure_bridge_started() -> None:
+        if bridge_state["started"] or bridge_state["error"] is not None:
+            return
+        try:
+            bridge.start()
+        except Exception as exc:  # rclpy 未 source 等
+            bridge_state["error"] = exc
+            print(f"[smoke] RosBridge 启动失败：{exc}", flush=True)
+            return
+        bridge_state["started"] = True
+        print("[smoke] RosBridge 已启动（ClientReady 后）", flush=True)
+
+    recorder = Recorder(
+        bridge,
+        run_id=episode.run_id,
+        run_dir=episode.run_dir,
+        storage=storage,
+        seed=args.seed,
+        tasks=args.tasks,
+        interval_s=0.1,
+    )
+    recorder.start()
+
     started = time.monotonic()
 
     def on_state(status) -> None:
         elapsed = time.monotonic() - started
         suffix = f"  error={status.error}" if status.error else ""
         print(f"[{elapsed:7.1f}s] {status.state}{suffix}", flush=True)
+        if status.state == "ClientReady":
+            ensure_bridge_started()
 
     episode.on_state_change = on_state
 
@@ -164,24 +201,48 @@ def main(argv: list[str] | None = None) -> int:
         f"gpu={args.gpu} seed={args.seed} tasks={args.tasks} display={args.display}",
         flush=True,
     )
+    print(f"[smoke] db={args.db}", flush=True)
     watcher.start()
     try:
-        episode.start()
-        episode.wait_terminal(
-            timeout_s=args.timeout + args.readiness_timeout + 300.0
+        try:
+            episode.start()
+            episode.wait_terminal(
+                timeout_s=args.timeout + args.readiness_timeout + 300.0
+            )
+        except KeyboardInterrupt:
+            print("[smoke] 收到 Ctrl+C，请求中止并清理 …", flush=True)
+            if not episode.stop():
+                print("[smoke] 等待收尾超时，执行兜底清理", flush=True)
+                episode.force_cleanup()
+
+        status = episode.status()
+        print(f"[smoke] final={status.state} error={status.error}", flush=True)
+        print(f"[smoke] run_dir={episode.run_dir}", flush=True)
+
+        judgment = recorder.finalize(
+            terminal_state=status.state, error=status.error)
+        print(
+            f"[smoke] outcome={judgment.outcome} "
+            f"success={judgment.success_count}/{judgment.total_count} "
+            f"failed={judgment.failed_count} "
+            f"path={recorder.path_length_m:.2f}m",
+            flush=True,
         )
-    except KeyboardInterrupt:
-        print("[smoke] 收到 Ctrl+C，请求中止并清理 …", flush=True)
-        if not episode.stop():
-            print("[smoke] 等待收尾超时，执行兜底清理", flush=True)
-            episode.force_cleanup()
+        for item in judgment.items:
+            detail = f"  ({'; '.join(item.detail)})" if item.detail else ""
+            print(f"[smoke]   #{item.seq} {item.kind} "
+                  f"{item.outcome}{detail}", flush=True)
+        for note in judgment.notes:
+            print(f"[smoke]   note: {note}", flush=True)
+        print(f"[smoke] summary={episode.run_dir / 'summary.json'}", flush=True)
+
+        return 0 if status.state == "Archived" else 1
     finally:
         watcher.stop()
-
-    status = episode.status()
-    print(f"[smoke] final={status.state} error={status.error}", flush=True)
-    print(f"[smoke] run_dir={episode.run_dir}", flush=True)
-    return 0 if status.state == "Archived" else 1
+        try:
+            bridge.stop()
+        finally:
+            storage.close()
 
 
 if __name__ == "__main__":

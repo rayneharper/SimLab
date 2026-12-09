@@ -7,3 +7,4 @@ runs/
 *.db-shm
 .venv/
 .pytest_cache/
+.claude/
