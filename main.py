@@ -32,6 +32,8 @@ def parse_args(argv=None) -> argparse.Namespace:
                         help="ROS_DOMAIN_ID（仅实时模式，默认 99）")
     parser.add_argument("--xml", default=None,
                         help="Server 运行时 XML；默认自动检测 baseline/runtime")
+    parser.add_argument("--db", default=str(ROOT / "simlab.db"),
+                        help="Results 页使用的 SQLite 路径（默认项目根 simlab.db）")
     return parser.parse_args(argv)
 
 
@@ -55,10 +57,19 @@ def main(argv=None) -> int:
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     app = QApplication(sys.argv[:1])
 
+    from storage.dao import Storage
+
+    try:
+        storage = Storage(args.db)
+    except Exception as exc:
+        QMessageBox.critical(None, "SimLab", f"数据库打开失败：{exc}")
+        return 3
+
     source, mode = build_source(args)
     try:
         source.start()
     except Exception as exc:
+        storage.close()
         QMessageBox.critical(
             None, "SimLab",
             f"数据源启动失败：{exc}\n\n"
@@ -74,12 +85,14 @@ def main(argv=None) -> int:
     from ui.main_window import MainWindow
     window = MainWindow(
         source, xml_path=xml_path, mode_label=mode,
-        speed=(args.speed if args.fake else None))
+        speed=(args.speed if args.fake else None),
+        storage=storage, runs_root=str(ROOT / "runs"))
     window.show()
     try:
         return app.exec_()
     finally:
         source.stop()
+        storage.close()
 
 
 if __name__ == "__main__":

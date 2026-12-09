@@ -1,4 +1,4 @@
-"""主窗口：装配 Live 页，以固定频率从数据源拉取不可变快照。"""
+"""主窗口：装配 Live / Results 页，以固定频率从数据源拉取不可变快照。"""
 
 from __future__ import annotations
 
@@ -6,20 +6,24 @@ import time
 from typing import Optional
 
 from PyQt5.QtCore import QTimer
-from PyQt5.QtWidgets import QMainWindow
+from PyQt5.QtWidgets import QMainWindow, QTabWidget
 
 from core.ros_bridge import Snapshot
+from storage.dao import Storage
 from ui.live_page import LivePage
+from ui.results_page import DEFAULT_RUNS_ROOT, ResultsPage
 from ui.scene import parse_obstacles_from_xml
 
 
 class MainWindow(QMainWindow):
-    """Live 页主窗口；UI 线程只读 `source.snapshot()`，不直接调用 rclpy。"""
+    """主窗口；UI 线程只读 `source.snapshot()`，不直接调用 rclpy。"""
 
     REFRESH_MS = 33  # 约 30Hz
 
     def __init__(self, source, xml_path: Optional[str] = None,
                  mode_label: str = "实时", speed: Optional[float] = None,
+                 storage: Optional[Storage] = None,
+                 runs_root: Optional[str] = None,
                  parent=None) -> None:
         super().__init__(parent)
         self._source = source
@@ -32,9 +36,18 @@ class MainWindow(QMainWindow):
 
         obstacles = parse_obstacles_from_xml(xml_path) if xml_path else []
         self.live_page = LivePage(obstacles)
-        self.setCentralWidget(self.live_page)
 
-        title = f"SimLab Live — {mode_label}"
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.live_page, "Live")
+        self.results_page: Optional[ResultsPage] = None
+        if storage is not None:
+            self.results_page = ResultsPage(
+                storage, runs_root=runs_root or DEFAULT_RUNS_ROOT)
+            self.tabs.addTab(self.results_page, "Results")
+            self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.setCentralWidget(self.tabs)
+
+        title = f"SimLab — {mode_label}"
         if self._is_replay and speed:
             title += f" ({speed:g}x)"
         self.setWindowTitle(title)
@@ -77,6 +90,11 @@ class MainWindow(QMainWindow):
         else:
             self.live_page.set_time_text(
                 f"时长 {now - self._first_status_wall:6.1f}s")
+
+    def _on_tab_changed(self, index: int) -> None:
+        if self.results_page is not None \
+                and self.tabs.widget(index) is self.results_page:
+            self.results_page.refresh()
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
         self._timer.stop()

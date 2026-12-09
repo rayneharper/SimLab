@@ -132,6 +132,17 @@
   - 三次均无残留容器；DB 位于 `simlab.db`。
 - 单测 **83 passed**（judge 15 + recorder 6 + 原有 62）。
 
+## Step 7 Results 页事实（2026-12-09）
+
+- `ui/results_page.py`：`QTableView + RunTableModel`；按 outcome/seed 过滤；
+  `Storage.export_runs_csv` 导出；双击行打开 `runs/<run_id>/`。
+- `ui/main_window.py` 改为 `QTabWidget`（Live / Results），切到 Results 时刷新；
+  `main.py` 新增 `--db`（默认项目根 `simlab.db`），退出时关闭 Storage。
+- `tools/ui_results_smoke.py` 离屏截图；`tests/test_results.py` 5 项；
+  单测共 **88 passed**。
+- 验收：真实 `simlab.db` 三行正常显示；过滤/导出正确；Live 页回归正常。
+  证据在 `runs/ui_results_smoke_20261209/`。tag `v0.1-pass` 待确认。
+
 ## 判定口径（写入文档与代码）
 
 - 单局：`done` 且 `OK == All` → success；`done` 但有失败 → partial；
@@ -177,4 +188,6 @@ simlab/
 - [x] Step 6：判定 + 归档 + 落库（`core/judge.py` + `core/recorder.py`；
       `episode_smoke.py` 接入采集/判定/写库；真实 success/crashed/aborted
       三路径验证，`simlab.db` 三行；83 项单测）
-- [ ] Step 7：Results 页（及格线 v0.1-pass）
+- [x] Step 7：Results 页 + CSV 导出（`ui/results_page.py`、主窗口 Tabs、
+      `main.py --db`；`tests/test_results.py` 5 项，共 88 passed；
+      真实 `simlab.db` 三行显示正常；**tag `v0.1-pass` 待确认**）
