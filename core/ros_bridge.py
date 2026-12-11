@@ -366,6 +366,30 @@ class RosBridge:
         self._started = False
 
     # ---------------- 生命周期 ----------------
+    @property
+    def started(self) -> bool:
+        return self._started
+
+    def reset(self) -> None:
+        """清空上一局的状态/任务/事件/轨迹（桥跨局复用时调用）。
+
+        仅清内存，不动订阅；调用时机为本局 Starting 之后、新数据到达之前。
+        """
+        with self._lock:
+            self._status = None
+            self._status_rx = None
+            self._status_count = 0
+            self._task = None
+            self._task_rx = None
+            self._global_map = None
+            self._events.clear()
+            self._event_seq = 0
+            self._trajectory = ()
+            self._scan = ()
+            self._joints = {}
+            self._error_count = 0
+            self._last_error = None
+
     def start(self) -> None:
         if self._started:
             return

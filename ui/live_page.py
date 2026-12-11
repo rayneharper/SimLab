@@ -59,6 +59,11 @@ class MapCanvas(QWidget):
         self._snapshot = snap
         self.update()
 
+    def set_obstacles(self, obstacles: Optional[list[dict]]) -> None:
+        """替换障碍物（每局结束后运行时 XML 更新时调用）。"""
+        self._obstacles = list(obstacles or [])
+        self.update()
+
     # ---------------- 绘制 ----------------
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
         painter = QPainter(self)
@@ -256,9 +261,13 @@ class LivePage(QWidget):
         self._task_signature: Optional[tuple] = None
         self._event_count = -1
         self._inventory_signature: Optional[tuple] = None
+        self._conn_override: Optional[tuple[str, str]] = None
 
     def set_time_text(self, text: str) -> None:
         self.time_label.setText(text)
+
+    def set_obstacles(self, obstacles: Optional[list[dict]]) -> None:
+        self.canvas.set_obstacles(obstacles)
 
     def update_snapshot(self, snap: Snapshot) -> None:
         status = snap.status
@@ -278,7 +287,20 @@ class LivePage(QWidget):
         self.canvas.set_snapshot(snap)
 
     # ---------------- 增量刷新 ----------------
+    def set_connection_override(self, text: Optional[str],
+                                color: str = "#7f8c8d") -> None:
+        """控制模式下空闲时强制显示指定连接文案（如"未连接"）。"""
+        self._conn_override = None if text is None else (text, color)
+        # 立即生效一次，避免等待下一帧
+        if self._conn_override is not None:
+            self.conn_label.setText(f"● {text}")
+            self.conn_label.setStyleSheet(
+                f"color: {color}; font-weight: bold;")
+
     def _update_connection(self, snap: Snapshot) -> None:
+        override = getattr(self, "_conn_override", None)
+        if override is not None:
+            return
         if snap.connected:
             text, color = "已连接", "#1e8449"
         elif snap.waiting_task:

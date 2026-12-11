@@ -180,6 +180,22 @@ class Storage:
             return int(self._conn.execute(
                 "SELECT COUNT(*) FROM runs").fetchone()[0])
 
+    def mark_stale_runs_aborted(
+        self, note: str = "stale: 进程在运行时退出") -> int:
+        """把遗留的 running 记录标记为 aborted（应用崩溃/被杀后清理）。
+
+        只应在新一局 create_run **之前**调用，避免误伤正在运行的记录。
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE runs SET outcome='aborted', "
+                "notes=CASE WHEN notes IS NULL OR notes='' THEN ? "
+                "ELSE notes || ' | ' || ? END "
+                "WHERE outcome='running'",
+                (note, note))
+            self._conn.commit()
+            return int(cur.rowcount or 0)
+
     # ---------------- tasks ----------------
     def add_task(
         self,

@@ -51,7 +51,12 @@ class RclpyProbe:
         from rclpy.node import Node
 
         self.topic = topic
-        rclpy.init()
+        # 上下文可能是进程内其他组件（如常驻的 RosBridge）创建的；
+        # 只按需 init，但**绝不**在 close() 里 shutdown——否则会连带
+        # 关停共享上下文，让 GUI 中跨局复用的 RosBridge 死亡
+        # （Step 8b 实测：点停止后桥报 ExternalShutdownException）。
+        if not rclpy.ok():
+            rclpy.init()
         self._rclpy = rclpy
         self._node = Node(node_name)
 
@@ -64,12 +69,8 @@ class RclpyProbe:
         try:
             self._node.destroy_node()
         except Exception:
-            # 上下文可能已被 rclpy 的信号处理器关闭
+            # 上下文可能已被外部关闭
             LOGGER.debug("destroy_node 失败", exc_info=True)
-        try:
-            self._rclpy.shutdown()
-        except Exception:
-            LOGGER.debug("rclpy.shutdown 已执行过", exc_info=True)
 
 
 # ============================================================
@@ -125,7 +126,11 @@ class TaskSubscriptionProbe:
         domain_id: Optional[int] = DEFAULT_DOMAIN_ID,
         node_name: str = "simlab_probe",
         prefer_rclpy: bool = True,
+        min_subscribers: int = 1,
     ) -> None:
+        # GUI 模式下 RosBridge 会在第一局结束后常驻，它自己也订阅 task；
+        # 此时真正的"Client 就绪"判据是订阅数 ≥2（Client + 桥）。
+        self.min_subscribers = max(1, int(min_subscribers))
         self._impl: Optional[object] = None
         if prefer_rclpy:
             try:
@@ -144,13 +149,13 @@ class TaskSubscriptionProbe:
         interval_s: float = 0.5,
         should_abort: Optional[Callable[[], bool]] = None,
     ) -> bool:
-        """轮询直到订阅数 ≥1；超时或收到中止信号返回 False。"""
+        """轮询直到订阅数 ≥ min_subscribers；超时或收到中止信号返回 False。"""
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             if should_abort is not None and should_abort():
                 return False
             count = self.count()
-            if count is not None and count >= 1:
+            if count is not None and count >= self.min_subscribers:
                 return True
             time.sleep(interval_s)
         return False

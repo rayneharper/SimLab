@@ -1,18 +1,27 @@
-"""主窗口：装配 Live / Results 页，以固定频率从数据源拉取不可变快照。"""
+"""主窗口：装配 Live / Results 页，以固定频率从数据源拉取不可变快照。
+
+控制模式（传入 ``runner``）时，左侧停靠「运行控制」面板：
+启动/停止一局由 EpisodeRunner 承担，本窗口只轮询状态与刷新 UI。
+"""
 
 from __future__ import annotations
 
+import os
 import time
 from typing import Optional
 
-from PyQt5.QtCore import QTimer
-from PyQt5.QtWidgets import QMainWindow, QTabWidget
+from PyQt5.QtCore import QTimer, Qt
+from PyQt5.QtWidgets import QDockWidget, QMainWindow, QTabWidget
 
 from core.ros_bridge import Snapshot
 from storage.dao import Storage
 from ui.live_page import LivePage
 from ui.results_page import DEFAULT_RUNS_ROOT, ResultsPage
-from ui.scene import parse_obstacles_from_xml
+from ui.run_panel import RunPanel
+from ui.scene import (
+    DEFAULT_RUNTIME_XML,
+    parse_obstacles_from_xml,
+)
 
 
 class MainWindow(QMainWindow):
@@ -24,9 +33,11 @@ class MainWindow(QMainWindow):
                  mode_label: str = "实时", speed: Optional[float] = None,
                  storage: Optional[Storage] = None,
                  runs_root: Optional[str] = None,
+                 runner=None,
                  parent=None) -> None:
         super().__init__(parent)
         self._source = source
+        self._runner = runner
         self._mode_label = mode_label
         self._first_status_wall: Optional[float] = None
         self._base_status_text = f"数据源: {mode_label}"
@@ -34,7 +45,20 @@ class MainWindow(QMainWindow):
         if self._is_replay and speed:
             self._base_status_text += f" | 速度 {speed:g}x"
 
-        obstacles = parse_obstacles_from_xml(xml_path) if xml_path else []
+        # 运行时 XML 的"更新时间戳"，用于运行期间检测新布局
+        self._xml_path: Optional[str] = xml_path
+        if self._xml_path is None and runner is not None:
+            # 第一局之前文件可能还不存在，但路径是固定的
+            self._xml_path = DEFAULT_RUNTIME_XML
+        self._xml_stamp: Optional[tuple[int, int]] = None
+
+        if runner is not None:
+            # 控制模式：启动时磁盘上的 XML 是上一局的布局，不能拿来画；
+            # 先清空，等本局 Server 写入后再按时间戳变化重载。
+            obstacles: list[dict] = []
+            self._remember_xml_stamp()
+        else:
+            obstacles = parse_obstacles_from_xml(xml_path) if xml_path else []
         self.live_page = LivePage(obstacles)
 
         self.tabs = QTabWidget()
@@ -46,6 +70,22 @@ class MainWindow(QMainWindow):
             self.tabs.addTab(self.results_page, "Results")
             self.tabs.currentChanged.connect(self._on_tab_changed)
         self.setCentralWidget(self.tabs)
+
+        self.run_panel: Optional[RunPanel] = None
+        if runner is not None:
+            self.run_panel = RunPanel(
+                runner,
+                on_run_started=self._on_run_started,
+                on_finished=self._on_run_finished,
+            )
+            dock = QDockWidget("运行控制", self)
+            dock.setObjectName("run_dock")
+            dock.setWidget(self.run_panel)
+            dock.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
+            dock.setFeatures(QDockWidget.DockWidgetMovable
+                             | QDockWidget.DockWidgetFloatable)
+            self.addDockWidget(Qt.LeftDockWidgetArea, dock)
+            self._run_dock = dock
 
         title = f"SimLab — {mode_label}"
         if self._is_replay and speed:
@@ -59,8 +99,65 @@ class MainWindow(QMainWindow):
         self._timer.timeout.connect(self._tick)
         self._timer.start()
 
+    # ---------------- 运行时 XML（障碍物布局） ----------------
+    def _remember_xml_stamp(self) -> None:
+        if not self._xml_path:
+            return
+        try:
+            st = os.stat(self._xml_path)
+            self._xml_stamp = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            self._xml_stamp = None
+
+    def _maybe_reload_obstacles(self, force: bool = False) -> None:
+        """XML 被本局 Server 重写后重新解析障碍物。"""
+        if not self._xml_path:
+            return
+        try:
+            st = os.stat(self._xml_path)
+        except OSError:
+            return
+        stamp = (st.st_mtime_ns, st.st_size)
+        if not force and stamp == self._xml_stamp:
+            return
+        self._xml_stamp = stamp
+        try:
+            self.live_page.set_obstacles(
+                parse_obstacles_from_xml(self._xml_path))
+        except Exception:
+            pass
+
+    # ---------------- 运行控制回调 ----------------
+    def _on_run_started(self) -> None:
+        # 新一局：重置"时长"计时与解析错误提示
+        self._first_status_wall = None
+        self.statusBar().showMessage(f"{self._base_status_text} | 实验已启动")
+        # 清掉上一局的障碍物，并记住旧文件的时戳，等 Server 写入新布局
+        if self._runner is not None:
+            self.live_page.set_obstacles([])
+            self._remember_xml_stamp()
+
+    def _on_run_finished(self, result) -> None:
+        self.statusBar().showMessage(
+            f"{self._base_status_text} | 完成：{result.outcome} "
+            f"成功 {result.success_count}/{result.total_count}")
+        if self.results_page is not None:
+            self.results_page.refresh()
+        self._maybe_reload_obstacles(force=True)
+
+    # ---------------- 周期刷新 ----------------
     def _tick(self) -> None:
         snap = self._source.snapshot()
+        if self._runner is not None:
+            # 控制模式：尚未起局时桥未启动，"等待任务下发"有误导性
+            runner_status = self._runner.status()
+            if not runner_status.running and runner_status.state == "Idle":
+                self.live_page.set_connection_override("未连接")
+            else:
+                self.live_page.set_connection_override(None)
+            if runner_status.running:
+                # Server 开局后会重写运行时 XML，布局一变立即重画
+                self._maybe_reload_obstacles()
         self.live_page.update_snapshot(snap)
         self._update_time(snap)
         if snap.error_count:
@@ -98,8 +195,15 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
         self._timer.stop()
-        try:
-            self._source.stop()
-        except Exception:
-            pass
+        if self._runner is not None:
+            # 运行中关闭：先停止当前局并等待清理（最多约 65s）
+            try:
+                self._runner.shutdown(stop_bridge=True, timeout_s=65.0)
+            except Exception:
+                pass
+        else:
+            try:
+                self._source.stop()
+            except Exception:
+                pass
         super().closeEvent(event)

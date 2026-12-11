@@ -143,6 +143,46 @@
 - 验收：真实 `simlab.db` 三行正常显示；过滤/导出正确；Live 页回归正常。
   证据在 `runs/ui_results_smoke_20261209/`。tag `v0.1-pass` 待确认。
 
+## Step 8 批量 CLI 事实（2026-12-11 实测）
+
+- **单一执行链**：`core/runner.py::EpisodeRunner` 是唯一编排实现；
+  `core/run_episode.py::run_one_episode()` 是其阻塞式包装（CLI 用），
+  `core/batch.py::BatchRunner` 在其上串行跑 `(seed, tasks)` 队列。
+- 重试口径：`crashed / timeout / failed` 重试 1 次（`--max-attempts` 默认 2）；
+  `success / partial / aborted` 视为有效结果不重试；`aborted`（中断）直接停批。
+- `--seeds` 支持 `11-13`、`11,13,15`；订单对所有 seed 相同，多件用逗号分隔。
+- 真实批量：seed 11 success（700.9s，GPU 共享下偏慢）；seed 12 卡死障碍物，
+  人工 Ctrl+C → aborted 正常归档清理；卡死一局要等 40min `--timeout` 才自动退出。
+
+## Step 8b GUI 一键起停事实（2026-12-11 实测 + 修复）
+
+- `main.py` 默认**控制模式**：左侧「运行控制」停靠面板（seed + 订单），
+  点击启动由 `EpisodeRunner` 后台编排，Live 页实时显示；`--attach` 为旧
+  "只观察"模式，`--fake` 为离线回放。
+- 订单框支持**中文/拼音**输入（Qt+IBus），中文逗号自动归一；输入不做字符集校验。
+- **启动入口**：`run_simlab.sh`（source ROS + unset RMW + xhost + QT_IM_MODULE=ibus）
+  与桌面 `SimLab.desktop`（双击）。直接裸跑 `python3 main.py` 也能开界面，
+  但起仿真前必须已 source ROS，否则桥启动失败。
+- **单实例锁**：`<db 目录>/.simlab.lock`（QLockFile）；多开图标会提示已在运行。
+- **障碍物布局**：运行时 XML 是**上一局**的；控制模式启动时清空，运行中按
+  `(mtime_ns, size)` 变化实时重载（Server 开局 2–3s 后写入），结束后保留。
+- **三个已修复的坑（务必别改回去）**：
+  1. `RclpyProbe.close()` **绝不能** `rclpy.shutdown()`：GUI 里桥常驻、共享
+     同一 rclpy 上下文，关掉探针会把桥一起杀死（现象：第二局仿真在跑但
+     Live 页无轨迹/进度，日志见 `ExternalShutdownException`）。探针只按需
+     `rclpy.init()`（`rclpy.ok()` 判断），close 只 destroy_node。
+  2. **开局前清场**（`EpisodeRunner._default_preflight`）：`docker rm -f`
+     所有 `simlab_*` 残留容器，并轮询等 DDS 里残留订阅者消失（基线=桥是否
+     常驻，0/1；最多 20s）。否则上个进程留下的 Client 会让探针 1s 误判
+     ClientReady → Server 抢先发布 → Client VOLATILE 订阅丢任务 → 无数据。
+  3. 桥常驻后探针阈值动态为 **2**（Client + 桥自己），首局为 1；
+     `TaskSubscriptionProbe(min_subscribers=...)` 控制。
+- 应用/进程异常退出会留下 `runs` 表里 `outcome='running'` 的脏记录：
+  下一局开局时自动标记为 aborted（`Storage.mark_stale_runs_aborted()`）。
+- 窗口运行中关闭：先停止当前局并等清理（最多 65s）再退出。
+- 单测 `tests/test_runner.py` 用假 launcher/probe/bridge + `preflight=lambda: None`，
+  不碰 docker/DDS；离屏 UI 冒烟 `tools/ui_run_smoke.py`。
+
 ## 判定口径（写入文档与代码）
 
 - 单局：`done` 且 `OK == All` → success；`done` 但有失败 → partial；
@@ -190,4 +230,13 @@ simlab/
       三路径验证，`simlab.db` 三行；83 项单测）
 - [x] Step 7：Results 页 + CSV 导出（`ui/results_page.py`、主窗口 Tabs、
       `main.py --db`；`tests/test_results.py` 5 项，共 88 passed；
-      真实 `simlab.db` 三行显示正常；**tag `v0.1-pass` 待确认**）
+      真实 `simlab.db` 三行显示正常；**已提交 `d0b3a2f` 并打 tag `v0.1-pass`**）
+- [x] Step 8：批量 CLI（`core/run_episode.py` + `core/batch.py` +
+      `tools/batch_smoke.py` + `tests/test_batch.py` 15 项，共 103 passed；
+      提交 `92e2abb`）。真实批量：seed 11 success（700.9s），seed 12 卡死
+      人工打断 → aborted 正常落库并清理；seed 13 未跑
+- [x] Step 8b：GUI 一键起停（`core/runner.py` EpisodeRunner +
+      `ui/run_panel.py` 左停靠面板 + `main.py` 默认控制模式/`--attach` +
+      `run_simlab.sh` + 桌面 `SimLab.desktop`；真实 GUI 起停已验收；
+      修复：探针误关共享 rclpy、残留容器污染就绪判据、脏 running 记录、
+      障碍物布局滞后、单实例锁；单测共 **112 passed**）
