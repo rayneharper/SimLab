@@ -307,5 +307,12 @@ class Recorder:
         return self._path_length_m
 
     @property
+    def duration_s(self) -> float:
+        """本局耗时（finalize 之后才有效，之前为 0）。"""
+        if self._end_ts is None:
+            return 0.0
+        return max(0.0, self._end_ts - self._start_ts)
+
+    @property
     def start_ts(self) -> float:
         return self._start_ts
