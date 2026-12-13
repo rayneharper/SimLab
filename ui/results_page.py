@@ -55,6 +55,7 @@ OUTCOME_CHOICES = (
     ("全部", None),
     ("success", "success"),
     ("partial", "partial"),
+    ("stuck", "stuck"),
     ("timeout", "timeout"),
     ("crashed", "crashed"),
     ("aborted", "aborted"),

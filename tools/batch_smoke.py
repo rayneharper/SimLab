@@ -20,7 +20,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.batch import BatchRunner, BatchSpec, parse_seeds  # noqa: E402
+from core.batch_stats import compute_stats, write_attempts_csv  # noqa: E402
 from core.run_episode import run_one_episode  # noqa: E402
+from core.runner import pick_free_gpu  # noqa: E402
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -30,6 +32,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--tasks", default="product_001",
                         help="订单 body 名（可逗号分隔多件），应用到每个 seed")
     parser.add_argument("--gpu", type=int, default=0, help="Server 使用的 GPU 编号")
+    parser.add_argument("--auto-gpu", action="store_true",
+                        help="批量前自动选空闲显存最多的 GPU（覆盖 --gpu）")
+    parser.add_argument("--csv", default=None,
+                        help="把尝试级明细导出为 CSV（可选路径）")
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":2"))
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--timeout", type=float, default=40 * 60, help="每局 Running 超时（秒）")
@@ -54,6 +60,14 @@ def preflight() -> None:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     preflight()
+
+    if args.auto_gpu:
+        chosen = pick_free_gpu()
+        if chosen is None:
+            print("[warn] --auto-gpu 读取显存失败，沿用 --gpu", flush=True)
+        else:
+            args.gpu = chosen
+            print(f"[batch] 自动选卡：GPU {chosen}", flush=True)
 
     seeds = parse_seeds(args.seeds)
     if not seeds:
@@ -108,6 +122,15 @@ def main(argv: list[str] | None = None) -> int:
             f"run_id={r.run_id}",
             flush=True,
         )
+
+    stats = compute_stats(summary)
+    print("\n[batch] 统计摘要：", flush=True)
+    for line in stats.summary_lines():
+        print(f"  {line}", flush=True)
+
+    if args.csv:
+        exported = write_attempts_csv(summary, args.csv)
+        print(f"[batch] 明细 CSV：{args.csv}（{exported} 行）", flush=True)
 
     return 0 if not summary.stopped else 130
 

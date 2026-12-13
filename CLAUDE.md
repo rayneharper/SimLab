@@ -202,6 +202,28 @@
   写品类名 = 整类 5 件；中文品类 Server 不认识会启动失败。镜像更新后重跑
   `tools/dump_product_catalog.py` 刷新目录。单测 **127 passed**。
 
+## 批量压测 / 卡死检测事实（2026-12-13 本轮，未提交）
+
+- **结果统计** `core/batch_stats.py`（纯逻辑）：`compute_stats(BatchSummary|records)`
+  → `BatchStats`（尝试级 + 按局最终级 outcome、成功率、耗时 min/中位/max、路径中位、
+  重试/卡死数）；`attempt_rows()` / `write_attempts_csv()` 导出尝试级 CSV。
+- **卡死检测** `core/stuck.py`：`StuckDetector(min_static_s=180, eps_m=0.15)` 只在
+  应移动相位（`nav->*` / `global-nav->shelf` / `creep-in`）判定，豁免
+  `global-scan-*`（开局全扫，约 2.5min 底盘不动）、`deploy*`、`close/lift/place/retreat/done`；
+  位置连续 180s 位移 <0.15m 且 `task_progress` 未变即触发。`EpisodeRunner` 起
+  2s 监控线程读桥快照，命中即 `request_stop()`，判定为新 outcome **`stuck`**
+  （`judge_run(..., stuck=)`），`EpisodeResult.interrupted=False`，批量按基础设施
+  失败**重试 1 次**（`RETRYABLE_OUTCOMES` 含 stuck）。
+- **批量 GUI** `ui/batch_page.py` + 主窗口 **Batch** Tab：种子范围/订单/超时/尝试/卡死开关；
+  `BatchWorker(QThread)` 驱动 `BatchRunner`，**复用同一 `EpisodeRunner`**（Live 页实时显示）；
+  进度/日志/结果表；与单局面板互斥（`RunPanel.set_locked`），关窗先停批量。
+- **CLI** `tools/batch_smoke.py`：`--auto-gpu`（`core.runner.pick_free_gpu`）、
+  `--csv` 导出、结尾 `BatchStats` 摘要。
+- **冒烟** `tools/ui_batch_smoke.py`（假 runner 离屏，不碰 docker/ROS）。
+- 真实 fixture 标定：seed=23 成功局**零误判**，导航相位最长静止约 10s（180s 阈值余量大）。
+- 单测 **171 passed**（新增 batch_stats 12、stuck 23、judge 2、batch 1、runner 接线 2、GPU 选卡 4）。
+- 用户 2026-12-13 真机试跑批量压测，未发现大问题。
+
 ## 判定口径（写入文档与代码）
 
 - 单局：`done` 且 `OK == All` → success；`done` 但有失败 → partial；
@@ -216,13 +238,13 @@ simlab/
 ├── main.py
 ├── compose.yaml
 ├── CLAUDE.md
-├── ui/            # PyQt5 页面（live / results / run_panel）
+├── ui/            # PyQt5 页面（live / results / run_panel / batch_page）
 ├── core/          # ros_bridge / replay_source / episode / judge /
-│                  # recorder / runner / batch / orders（订单解析）
+│                  # recorder / runner / batch / batch_stats / stuck / orders
 ├── data/          # product_catalog.json（镜像导出的 body↔品类目录）
 ├── storage/       # schema.sql / dao.py
 ├── launcher/      # docker compose 封装
-├── tools/         # capture_samples / smoke 脚本
+├── tools/         # capture_samples / smoke / batch_smoke / ui_batch_smoke
 ├── tests/         # 单元 / 契约 / 冒烟 / 回归
 └── runs/          # 归档（git 忽略）
 ```
@@ -263,3 +285,6 @@ simlab/
       障碍物布局滞后、单实例锁；单测共 **112 passed**）
 - [x] 2026-12-13：GPU 自动选卡/显存预检、一局结束冻结计时、订单按词解析成
       单件（提交 `6e0769c` / `c080efe` / `2dd3412`；单测 **127 passed**）
+- [x] 2026-12-13 本轮（未提交）：批量压测 + 卡死检测——`core/batch_stats.py`、
+      `core/stuck.py`、`ui/batch_page.py`（Batch Tab）、CLI `--auto-gpu/--csv`；
+      新 outcome=stuck + 批量重试；单测 **171 passed**

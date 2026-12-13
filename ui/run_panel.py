@@ -52,6 +52,8 @@ class RunPanel(QWidget):
         self._on_finished = on_finished
         self._last_result_shown: Optional[EpisodeResult] = None
         self._was_running = False
+        # 批量运行中由主窗口置为 True：暂停轮询并禁用单局起停控件
+        self._locked = False
 
         self.seed_spin = QSpinBox()
         self.seed_spin.setRange(0, 999999)
@@ -149,6 +151,24 @@ class RunPanel(QWidget):
         self.state_label.setText("正在停止并清理 …")
         self._runner.request_stop()
 
+    def set_locked(self, locked: bool) -> None:
+        """批量运行中锁定单局面板；解除时按 runner 实际状态恢复控件。"""
+        self._locked = bool(locked)
+        if locked:
+            self.seed_spin.setEnabled(False)
+            self.tasks_edit.setEnabled(False)
+            self.start_button.setEnabled(False)
+            self.stop_button.setEnabled(False)
+            self.state_label.setStyleSheet("")
+            self.state_label.setText("批量运行中 …")
+            return
+        running = bool(self._runner.status().running)
+        self._was_running = running
+        self._set_running(running)
+        if not running:
+            self.state_label.setStyleSheet("")
+            self.state_label.setText("空闲")
+
     def _set_running(self, running: bool) -> None:
         self.seed_spin.setEnabled(not running)
         self.tasks_edit.setEnabled(not running)
@@ -157,6 +177,8 @@ class RunPanel(QWidget):
 
     # ---------------- 轮询 ----------------
     def _tick(self) -> None:
+        if self._locked:  # 批量运行中：由批量页展示进度
+            return
         status: RunnerStatus = self._runner.status()
         running = status.running
 

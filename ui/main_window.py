@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import QDockWidget, QMainWindow, QTabWidget
 
 from core.ros_bridge import Snapshot
 from storage.dao import Storage
+from ui.batch_page import BatchPage
 from ui.live_page import LivePage
 from ui.results_page import DEFAULT_RUNS_ROOT, ResultsPage
 from ui.run_panel import RunPanel
@@ -75,12 +76,23 @@ class MainWindow(QMainWindow):
             self.tabs.currentChanged.connect(self._on_tab_changed)
         self.setCentralWidget(self.tabs)
 
+        self.batch_page: Optional[BatchPage] = None
+        if runner is not None:
+            self.batch_page = BatchPage(
+                runner,
+                on_started=self._on_batch_started,
+                on_finished=self._on_batch_finished,
+            )
+            # 每局开始（批量循环中）都重置 Live 计时
+            self.batch_page.episode_started.connect(self._on_run_started)
+            self.tabs.addTab(self.batch_page, "Batch")
+
         self.run_panel: Optional[RunPanel] = None
         if runner is not None:
             self.run_panel = RunPanel(
                 runner,
-                on_run_started=self._on_run_started,
-                on_finished=self._on_run_finished,
+                on_run_started=self._on_single_started,
+                on_finished=self._on_single_finished,
             )
             dock = QDockWidget("运行控制", self)
             dock.setObjectName("run_dock")
@@ -159,6 +171,34 @@ class MainWindow(QMainWindow):
             self.results_page.refresh()
         self._maybe_reload_obstacles(force=True)
 
+    # ---------------- 单局 / 批量互斥 ----------------
+    def _on_single_started(self) -> None:
+        if self.batch_page is not None:
+            self.batch_page.set_locked(True)
+        self._on_run_started()
+
+    def _on_single_finished(self, result) -> None:
+        if self.batch_page is not None:
+            self.batch_page.set_locked(False)
+        self._on_run_finished(result)
+
+    def _on_batch_started(self) -> None:
+        if self.run_panel is not None:
+            self.run_panel.set_locked(True)
+
+    def _on_batch_finished(self, stats) -> None:
+        if self.run_panel is not None:
+            self.run_panel.set_locked(False)
+        self._episode_finished = True
+        self._freeze_duration()
+        if self.results_page is not None:
+            self.results_page.refresh()
+        self._maybe_reload_obstacles(force=True)
+        if stats is not None:
+            self.statusBar().showMessage(
+                f"{self._base_status_text} | 批量完成：成功率 "
+                f"{stats.success_rate:.0%}（{stats.n_specs} 局）")
+
     # ---------------- 周期刷新 ----------------
     def _tick(self) -> None:
         snap = self._source.snapshot()
@@ -227,6 +267,11 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
         self._timer.stop()
+        if self.batch_page is not None:
+            try:
+                self.batch_page.shutdown()
+            except Exception:
+                pass
         if self._runner is not None:
             # 运行中关闭：先停止当前局并等待清理（最多约 65s）
             try:
