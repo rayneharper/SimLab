@@ -40,6 +40,10 @@ class MainWindow(QMainWindow):
         self._runner = runner
         self._mode_label = mode_label
         self._first_status_wall: Optional[float] = None
+        # 本局是否已结束：结束时冻结「时长」，并把连接状态改为「仿真已结束」，
+        # 避免容器停止后桥仍常驻、两个计时器一直涨。
+        self._episode_finished = False
+        self._frozen_duration: Optional[float] = None
         self._base_status_text = f"数据源: {mode_label}"
         self._is_replay = bool(getattr(source, "is_replay", False))
         if self._is_replay and speed:
@@ -129,15 +133,25 @@ class MainWindow(QMainWindow):
 
     # ---------------- 运行控制回调 ----------------
     def _on_run_started(self) -> None:
-        # 新一局：重置"时长"计时与解析错误提示
+        # 新一局：重置"时长"计时、结束标志与冻结值
         self._first_status_wall = None
+        self._episode_finished = False
+        self._frozen_duration = None
         self.statusBar().showMessage(f"{self._base_status_text} | 实验已启动")
         # 清掉上一局的障碍物，并记住旧文件的时戳，等 Server 写入新布局
         if self._runner is not None:
             self.live_page.set_obstacles([])
             self._remember_xml_stamp()
 
+    def _freeze_duration(self) -> None:
+        """把「时长」定格在收到首个 status 到当前时刻的差值。"""
+        if self._first_status_wall is not None:
+            self._frozen_duration = max(
+                0.0, time.monotonic() - self._first_status_wall)
+
     def _on_run_finished(self, result) -> None:
+        self._episode_finished = True
+        self._freeze_duration()
         self.statusBar().showMessage(
             f"{self._base_status_text} | 完成：{result.outcome} "
             f"成功 {result.success_count}/{result.total_count}")
@@ -149,10 +163,20 @@ class MainWindow(QMainWindow):
     def _tick(self) -> None:
         snap = self._source.snapshot()
         if self._runner is not None:
-            # 控制模式：尚未起局时桥未启动，"等待任务下发"有误导性
             runner_status = self._runner.status()
+            # 局已结束（含异常/中止）时冻结计时；result 回调未触发的异常路径
+            # 也在这里兜底检测一次。
+            if (not runner_status.running
+                    and runner_status.state != "Idle"
+                    and not self._episode_finished):
+                self._episode_finished = True
+                self._freeze_duration()
+            # 控制模式：尚未起局时桥未启动，"等待任务下发"有误导性；
+            # 局结束后桥仍常驻，不能再显示不断增长的"断线 Xs"。
             if not runner_status.running and runner_status.state == "Idle":
                 self.live_page.set_connection_override("未连接")
+            elif self._episode_finished:
+                self.live_page.set_connection_override("仿真已结束", "#7f8c8d")
             else:
                 self.live_page.set_connection_override(None)
             if runner_status.running:
@@ -177,6 +201,14 @@ class MainWindow(QMainWindow):
             else:
                 text = f"回放 {sim_time:6.1f}s{suffix}"
             self.live_page.set_time_text(text)
+            return
+
+        if self._episode_finished:
+            if self._frozen_duration is None:
+                self.live_page.set_time_text("时长 --:--")
+            else:
+                self.live_page.set_time_text(
+                    f"时长 {self._frozen_duration:6.1f}s（已结束）")
             return
 
         now = time.monotonic()
