@@ -44,6 +44,31 @@ RUN_TIMEOUT_S = 40 * 60
 READINESS_TIMEOUT_S = 180.0
 # 外层守门：比"单局超时 + 就绪超时"再多留的余量；超出说明内部超时没生效
 OUTER_SLACK_S = 300.0
+# Server 启动要加载 3DGS（实测约占 3.6GB）再加 MuJoCo 余量；低于该值时提前
+# 失败并给出中文原因，避免启动 20–30 秒后只看到一个含糊的 "server exited"。
+MIN_GPU_FREE_MB = 6000
+
+
+def gpu_free_memory_mb(gpu: int) -> Optional[int]:
+    """返回指定 GPU 当前空闲显存（MB）；nvidia-smi 不可用或编号越界返回 None。"""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.free",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except Exception:
+        return None
+    if out.returncode != 0:
+        return None
+    try:
+        free = [int(line.strip().split()[0])
+                for line in out.stdout.splitlines() if line.strip()]
+    except (ValueError, IndexError):
+        return None
+    if 0 <= gpu < len(free):
+        return free[gpu]
+    return None
 
 
 class DoneWatcher(threading.Thread):
@@ -206,6 +231,7 @@ class EpisodeRunner:
         storage_factory: Optional[Callable[[], Storage]] = None,
         sleep: Callable[[float], None] = time.sleep,
         preflight: Optional[Callable[[], None]] = None,
+        gpu_free_mb: Optional[Callable[[int], Optional[int]]] = None,
         on_finished: Optional[Callable[[EpisodeResult], None]] = None,
     ) -> None:
         self.gpu_device = int(gpu_device)
@@ -232,6 +258,7 @@ class EpisodeRunner:
             domain_id=self.domain_id))
         self._storage_factory = storage_factory or (lambda: Storage(self.db_path))
         self._preflight = preflight or self._default_preflight
+        self._gpu_free_mb = gpu_free_mb or gpu_free_memory_mb
 
         self._lock = threading.RLock()
         self._thread: Optional[threading.Thread] = None
@@ -266,6 +293,14 @@ class EpisodeRunner:
         with self._lock:
             if self.is_running:
                 raise RuntimeError("上一局仍在运行，不能重复 start()")
+
+            # GPU 预检：显存不足时立即失败，给出可操作的中文原因。
+            free_mb = self._gpu_free_mb(self.gpu_device)
+            if free_mb is not None and free_mb < MIN_GPU_FREE_MB:
+                raise RuntimeError(
+                    f"GPU {self.gpu_device} 显存不足：当前空闲 {free_mb} MB，"
+                    f"至少需要 {MIN_GPU_FREE_MB} MB。请关闭占用该卡的进程，"
+                    f"或改用其它 GPU（启动脚本支持 SIMLAB_GPU=N）后重启。")
 
             self._result = None
             self._error = None

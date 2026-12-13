@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import time
 
+import pytest
+
 from core.ros_bridge import Snapshot
 from core.runner import EpisodeRunner, remove_stale_containers
 from launcher.ros_probe import TaskSubscriptionProbe
@@ -96,7 +98,8 @@ class FakeBridge:
 
 
 def make_runner(tmp_path, *, done: bool = True, probe_ready: bool = True,
-                server_running: bool = True, order_log=None):
+                server_running: bool = True, order_log=None,
+                gpu_free_mb=None):
     order_log = order_log if order_log is not None else []
     launcher = FakeLauncher(order_log, server_running=server_running)
     probe = FakeProbe(ready=probe_ready)
@@ -111,6 +114,7 @@ def make_runner(tmp_path, *, done: bool = True, probe_ready: bool = True,
         probe_factory=lambda: probe,
         done_factory=lambda: watcher,
         preflight=lambda: None,  # 单测不碰 docker / DDS
+        gpu_free_mb=gpu_free_mb or (lambda gpu: 1_000_000),
     )
     return runner, launcher, probe, watcher, bridge, order_log
 
@@ -210,6 +214,27 @@ def test_start_twice_raises(tmp_path):
         runner.request_stop()
         runner.wait(10.0)
         runner.shutdown(stop_bridge=True)
+
+
+def test_start_rejects_low_gpu_memory(tmp_path):
+    """GPU 显存不足时 start() 立即失败，且不启动任何容器。"""
+    runner, launcher, *_ = make_runner(
+        tmp_path, done=False, gpu_free_mb=lambda gpu: 900)
+    with pytest.raises(RuntimeError, match="显存不足"):
+        runner.start(seed=23, tasks="product_001")
+    assert runner.status().running is False
+    assert not any(entry.startswith("up:") for entry in launcher.order_log)
+
+
+def test_start_allows_sufficient_gpu_memory(tmp_path):
+    runner, *_ = make_runner(
+        tmp_path, done=True, gpu_free_mb=lambda gpu: 8000)
+    try:
+        runner.start(seed=23, tasks="product_001")
+        assert runner.wait(5.0)
+    finally:
+        runner.shutdown(stop_bridge=True)
+    assert runner.result is not None
 
 
 def test_bridge_reset_between_runs(tmp_path):
