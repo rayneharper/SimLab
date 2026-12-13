@@ -8,7 +8,7 @@ import time
 import pytest
 
 from core.ros_bridge import Snapshot
-from core.runner import EpisodeRunner, remove_stale_containers
+from core.runner import EpisodeRunner, pick_free_gpu, remove_stale_containers
 from launcher.ros_probe import TaskSubscriptionProbe
 from storage.dao import Storage
 from ui.run_panel import normalize_tasks
@@ -99,7 +99,7 @@ class FakeBridge:
 
 def make_runner(tmp_path, *, done: bool = True, probe_ready: bool = True,
                 server_running: bool = True, order_log=None,
-                gpu_free_mb=None):
+                gpu_free_mb=None, **runner_kwargs):
     order_log = order_log if order_log is not None else []
     launcher = FakeLauncher(order_log, server_running=server_running)
     probe = FakeProbe(ready=probe_ready)
@@ -115,6 +115,7 @@ def make_runner(tmp_path, *, done: bool = True, probe_ready: bool = True,
         done_factory=lambda: watcher,
         preflight=lambda: None,  # 单测不碰 docker / DDS
         gpu_free_mb=gpu_free_mb or (lambda gpu: 1_000_000),
+        **runner_kwargs,
     )
     return runner, launcher, probe, watcher, bridge, order_log
 
@@ -326,3 +327,82 @@ def test_stale_running_rows_marked_aborted(tmp_path):
         assert storage.get_run(runner.result.run_id)["outcome"] != "running"
     finally:
         storage.close()
+
+
+class ScriptedStuckDetector:
+    """脚本化判定器：update 直接返回 True，用于验证接线。"""
+
+    def __init__(self):
+        self.reset_calls = 0
+        self.updates = 0
+
+    def reset(self) -> None:
+        self.reset_calls += 1
+
+    def update(self, status, now) -> bool:
+        self.updates += 1
+        return True
+
+
+def test_stuck_detection_aborts_and_marks_stuck(tmp_path):
+    det = ScriptedStuckDetector()
+    runner, launcher, *_ = make_runner(
+        tmp_path, done=False, stuck_detector=det, stuck_poll_s=0.01)
+    try:
+        runner.start(seed=23, tasks="product_001")
+        assert runner.wait(10.0)
+    finally:
+        runner.shutdown(stop_bridge=True)
+
+    result = runner.result
+    assert result is not None
+    assert result.outcome == "stuck"
+    assert result.terminal_state == "Aborted"
+    # 卡死不是用户中断：不应让批量停批
+    assert result.interrupted is False
+    assert det.reset_calls >= 1
+    assert det.updates >= 1
+    assert any("卡死" in note or "stuck" in note for note in result.notes)
+    assert launcher.down_calls >= 1
+
+
+def test_stuck_detection_disabled_never_samples(tmp_path):
+    det = ScriptedStuckDetector()
+    runner, *_ = make_runner(
+        tmp_path, done=True, stuck_detection=False,
+        stuck_detector=det, stuck_poll_s=0.01)
+    try:
+        runner.start(seed=23, tasks="product_001")
+        assert runner.wait(5.0)
+    finally:
+        runner.shutdown(stop_bridge=True)
+
+    assert det.updates == 0
+    assert runner.result is not None
+    assert runner.result.outcome != "stuck"
+
+
+class _Proc:
+    def __init__(self, returncode: int, stdout: str):
+        self.returncode = returncode
+        self.stdout = stdout
+
+
+def test_pick_free_gpu_chooses_most_free():
+    def fake(cmd, **kwargs):
+        assert "memory.free" in " ".join(cmd)
+        return _Proc(0, "1000\n9000\n3000\n")
+
+    assert pick_free_gpu(fake) == 1
+
+
+def test_pick_free_gpu_none_on_failure():
+    assert pick_free_gpu(lambda *a, **k: _Proc(1, "")) is None
+
+
+def test_pick_free_gpu_none_on_garbage():
+    assert pick_free_gpu(lambda *a, **k: _Proc(0, "N/A\n")) is None
+
+
+def test_pick_free_gpu_none_when_no_output():
+    assert pick_free_gpu(lambda *a, **k: _Proc(0, "\n")) is None

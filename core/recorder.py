@@ -206,6 +206,7 @@ class Recorder:
         *,
         terminal_state: str,
         error: Optional[str] = None,
+        stuck: bool = False,
     ) -> JudgeResult:
         """停止采集、判定、写归档与数据库；重复调用返回同一结果。"""
         self.stop()
@@ -223,6 +224,7 @@ class Recorder:
                 final_status=final_status,
                 terminal_state=terminal_state,
                 error=error,
+                stuck=stuck,
             )
             self._result = result
             self._end_ts = float(self._clock())

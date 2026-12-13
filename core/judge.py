@@ -381,7 +381,11 @@ def _decide_outcome(
     items: Sequence[ItemResult],
     progress: Optional[ProgressCounts],
     notes: list[str],
+    stuck: bool = False,
 ) -> str:
+    if stuck and terminal_state != "Archived":
+        notes.append("检测到长时间位置停滞（stuck），提前中止")
+        return "stuck"
     if terminal_state == "Aborted":
         return "aborted"
     if terminal_state == "Failed":
@@ -437,6 +441,7 @@ def judge_run(
     terminal_state: str = "Archived",
     error: Optional[str] = None,
     total_count: Optional[int] = None,
+    stuck: bool = False,
 ) -> JudgeResult:
     """判定一局。
 
@@ -454,6 +459,8 @@ def judge_run(
         Episode 的错误信息（``run timeout`` / ``server exited`` 等）。
     total_count : int | None
         额外提供的任务总数（例如来自启动配置）。
+    stuck : bool
+        编排器是否因长时间位置停滞而提前中止本局；为真时判定为 ``stuck``。
     """
     states = _build_states(task)
     progress = parse_progress(
@@ -483,6 +490,7 @@ def judge_run(
         items=items,
         progress=progress,
         notes=notes,
+        stuck=stuck,
     )
 
     success_count = sum(1 for item in items if item.outcome == "success")

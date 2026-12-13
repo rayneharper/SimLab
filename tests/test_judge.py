@@ -264,3 +264,24 @@ def test_no_task_falls_back_to_progress_counts():
     assert (result.success_count, result.failed_count,
             result.total_count) == (2, 0, 2)
     assert result.items == ()
+
+
+# ============================================================
+# 卡死（stuck）
+# ============================================================
+def test_stuck_overrides_aborted():
+    task = make_task(["pingguo"])
+    result = judge_run(
+        task, [], final_status=None,
+        terminal_state="Aborted", stuck=True)
+    assert result.outcome == "stuck"
+    assert any("stuck" in note for note in result.notes)
+
+
+def test_stuck_flag_ignored_when_archived_done():
+    # 已完成归档的局不应因 stuck 标志被改判（防御性）
+    task = make_task(["pingguo"])
+    result = judge_run(
+        task, [], final_status=make_status(phase="done", progress="1/1"),
+        terminal_state="Archived", stuck=True)
+    assert result.outcome != "stuck"

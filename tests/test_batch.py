@@ -158,3 +158,12 @@ def test_parse_seeds_single():
 
 def test_parse_seeds_whitespace_and_empty():
     assert parse_seeds(" 11-13 , 20 ") == [11, 12, 13, 20]
+
+
+def test_retry_once_on_stuck_then_success(tmp_path):
+    # 卡死是可重试的基础设施型失败：应重试一次并采用最终结果
+    fn = FakeRunOne([make_result("stuck"), make_result("success")])
+    runner = BatchRunner(specs((11, "a")), run_one=fn)
+    summary = runner.run()
+    assert summary.total == 2
+    assert [r.result.outcome for r in summary.records] == ["stuck", "success"]

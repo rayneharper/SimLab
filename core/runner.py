@@ -30,6 +30,7 @@ from typing import Any, Callable, Mapping, Optional
 from core.episode import Episode
 from core.recorder import Recorder
 from core.ros_bridge import RosBridge
+from core.stuck import StuckDetector
 from launcher.ros_probe import TaskSubscriptionProbe
 from storage.dao import Storage
 
@@ -69,6 +70,28 @@ def gpu_free_memory_mb(gpu: int) -> Optional[int]:
     if 0 <= gpu < len(free):
         return free[gpu]
     return None
+
+
+def pick_free_gpu(runner: Callable[..., Any] = subprocess.run) -> Optional[int]:
+    """返回当前空闲显存最多的 GPU 编号；nvidia-smi 不可用/解析失败返回 None。"""
+    try:
+        out = runner(
+            ["nvidia-smi", "--query-gpu=memory.free",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except Exception:
+        return None
+    if getattr(out, "returncode", 1) != 0:
+        return None
+    try:
+        free = [int(line.strip().split()[0])
+                for line in (out.stdout or "").splitlines() if line.strip()]
+    except (ValueError, IndexError):
+        return None
+    if not free:
+        return None
+    return max(range(len(free)), key=lambda index: free[index])
 
 
 class DoneWatcher(threading.Thread):
@@ -233,6 +256,11 @@ class EpisodeRunner:
         preflight: Optional[Callable[[], None]] = None,
         gpu_free_mb: Optional[Callable[[int], Optional[int]]] = None,
         on_finished: Optional[Callable[[EpisodeResult], None]] = None,
+        stuck_detection: bool = True,
+        stuck_min_static_s: float = 180.0,
+        stuck_eps_m: float = 0.15,
+        stuck_poll_s: float = 2.0,
+        stuck_detector: Optional[Any] = None,
     ) -> None:
         self.gpu_device = int(gpu_device)
         self.display = str(display)
@@ -259,6 +287,16 @@ class EpisodeRunner:
         self._storage_factory = storage_factory or (lambda: Storage(self.db_path))
         self._preflight = preflight or self._default_preflight
         self._gpu_free_mb = gpu_free_mb or gpu_free_memory_mb
+
+        # 卡死检测：默认开启；监控线程每 stuck_poll_s 读一次快照喂给判定器。
+        self.stuck_detection = bool(stuck_detection)
+        self._stuck_poll_s = max(0.01, float(stuck_poll_s))
+        self._stuck_detector = stuck_detector or StuckDetector(
+            min_static_s=stuck_min_static_s, eps_m=stuck_eps_m)
+        self._stuck = False
+        self._stuck_reason: Optional[str] = None
+        self._stuck_thread: Optional[threading.Thread] = None
+        self._stuck_stop = threading.Event()
 
         self._lock = threading.RLock()
         self._thread: Optional[threading.Thread] = None
@@ -309,6 +347,14 @@ class EpisodeRunner:
             self._started_at = time.monotonic()
             self._finished_at = None
             self._terminal.clear()
+            # 卡死检测：每局重开一个停止事件并清空判定器状态
+            self._stuck = False
+            self._stuck_reason = None
+            self._stuck_stop = threading.Event()
+            try:
+                self._stuck_detector.reset()
+            except Exception:
+                LOGGER.debug("StuckDetector.reset 失败", exc_info=True)
 
             # 桥跨局复用：清掉上一局的残留状态与任务
             try:
@@ -453,6 +499,50 @@ class EpisodeRunner:
             self.log(f"RosBridge 启动失败：{exc}")
             LOGGER.exception("RosBridge 启动失败")
 
+    # ---------------- 卡死监控 ----------------
+    def _start_stuck_monitor(self, episode: Episode) -> None:
+        if not self.stuck_detection:
+            return
+        stop_event = self._stuck_stop
+        thread = threading.Thread(
+            target=self._stuck_loop,
+            args=(episode, stop_event),
+            name=f"stuck-{episode.run_id}",
+            daemon=True,
+        )
+        self._stuck_thread = thread
+        thread.start()
+
+    def _stuck_loop(self, episode: Episode, stop_event: threading.Event) -> None:
+        while not stop_event.wait(self._stuck_poll_s):
+            try:
+                snapshot = self._bridge.snapshot()
+                status = getattr(snapshot, "status", None)
+                hit = self._stuck_detector.update(status, time.monotonic())
+            except Exception:
+                LOGGER.debug("卡死检测采样失败", exc_info=True)
+                continue
+            if not hit:
+                continue
+            phase = str(getattr(status, "phase", "") or "") \
+                if status is not None else ""
+            reason = f"卡死：相位 {phase or '?'} 下位置长时间未变化"
+            with self._lock:
+                self._stuck = True
+                self._stuck_reason = reason
+            self.log(reason + "，请求提前中止 …")
+            try:
+                episode.request_stop()
+            except Exception:
+                LOGGER.exception("卡死提前中止失败")
+            return
+
+    def _stop_stuck_monitor(self) -> None:
+        self._stuck_stop.set()
+        thread = self._stuck_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=5.0)
+
     def _on_state(self, status: Any) -> None:
         with self._lock:
             self._state = status.state
@@ -499,6 +589,7 @@ class EpisodeRunner:
                 f"gpu={self.gpu_device} seed={episode.seed} "
                 f"tasks={episode.tasks} display={self.display}"
             )
+            self._start_stuck_monitor(episode)
             outer_timeout = (
                 self.run_timeout_s + self.readiness_timeout_s + OUTER_SLACK_S)
             if not episode.wait_terminal(timeout_s=outer_timeout):
@@ -512,7 +603,8 @@ class EpisodeRunner:
             status = episode.status()
             self.log(f"final={status.state} error={status.error}")
             judgment = recorder.finalize(
-                terminal_state=status.state, error=status.error)
+                terminal_state=status.state, error=status.error,
+                stuck=self._stuck)
             self.log(
                 f"outcome={judgment.outcome} "
                 f"success={judgment.success_count}/{judgment.total_count} "
@@ -539,7 +631,10 @@ class EpisodeRunner:
                 total_count=judgment.total_count,
                 duration_s=recorder.duration_s,
                 path_length_m=recorder.path_length_m,
-                notes=list(judgment.notes),
+                notes=(
+                    list(judgment.notes)
+                    + ([self._stuck_reason]
+                       if self._stuck and self._stuck_reason else [])),
                 items=[
                     {
                         "seq": item.seq,
@@ -549,7 +644,7 @@ class EpisodeRunner:
                     }
                     for item in judgment.items
                 ],
-                interrupted=(status.state == "Aborted"),
+                interrupted=(status.state == "Aborted" and not self._stuck),
             )
             with self._lock:
                 self._result = result
@@ -561,11 +656,14 @@ class EpisodeRunner:
             try:
                 status = episode.status()
                 recorder.finalize(
-                    terminal_state=status.state, error=status.error or str(exc))
+                    terminal_state=status.state,
+                    error=status.error or str(exc),
+                    stuck=self._stuck)
             except Exception:
                 LOGGER.exception("EpisodeRunner %s 兜底 finalize 失败",
                                  episode.run_id)
         finally:
+            self._stop_stuck_monitor()
             watcher = self._watcher
             if watcher is not None:
                 try:

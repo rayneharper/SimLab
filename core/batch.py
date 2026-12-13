@@ -5,8 +5,8 @@
 设计约束：
 - 纯逻辑，不含 ROS / Docker / Qt；单局执行通过注入的 ``run_one`` 回调完成；
 - 串行（同一 DDS domain 并行会话题串线）；
-- 重试只针对基础设施型失败（timeout / crashed / failed），success / partial /
-  aborted 视为有效结果，不重试。
+- 重试只针对基础设施型失败（timeout / crashed / failed / stuck），
+  success / partial / aborted 视为有效结果，不重试。
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Callable, Iterable, Optional
 
 from core.run_episode import EpisodeResult
 
-RETRYABLE_OUTCOMES = frozenset({"timeout", "crashed", "failed"})
+RETRYABLE_OUTCOMES = frozenset({"timeout", "crashed", "failed", "stuck"})
 
 
 @dataclass(frozen=True)
