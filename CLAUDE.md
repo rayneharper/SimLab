@@ -202,7 +202,7 @@
   写品类名 = 整类 5 件；中文品类 Server 不认识会启动失败。镜像更新后重跑
   `tools/dump_product_catalog.py` 刷新目录。单测 **127 passed**。
 
-## 批量压测 / 卡死检测事实（2026-12-13 本轮，未提交）
+## 批量压测 / 卡死检测事实（2026-12-13，提交 cae9b37 / 759f44e）
 
 - **结果统计** `core/batch_stats.py`（纯逻辑）：`compute_stats(BatchSummary|records)`
   → `BatchStats`（尝试级 + 按局最终级 outcome、成功率、耗时 min/中位/max、路径中位、
@@ -285,6 +285,6 @@ simlab/
       障碍物布局滞后、单实例锁；单测共 **112 passed**）
 - [x] 2026-12-13：GPU 自动选卡/显存预检、一局结束冻结计时、订单按词解析成
       单件（提交 `6e0769c` / `c080efe` / `2dd3412`；单测 **127 passed**）
-- [x] 2026-12-13 本轮（未提交）：批量压测 + 卡死检测——`core/batch_stats.py`、
+- [x] 2026-12-13 本轮（提交 `cae9b37` / `759f44e`）：批量压测 + 卡死检测——`core/batch_stats.py`、
       `core/stuck.py`、`ui/batch_page.py`（Batch Tab）、CLI `--auto-gpu/--csv`；
       新 outcome=stuck + 批量重试；单测 **171 passed**
