@@ -224,6 +224,16 @@
 - 单测 **171 passed**（新增 batch_stats 12、stuck 23、judge 2、batch 1、runner 接线 2、GPU 选卡 4）。
 - 用户 2026-12-13 真机试跑批量压测，未发现大问题。
 
+## 远程备份（2026-12-13）
+
+- 私有仓库：`git@github.com:rayneharper/SimLab.git`
+  （网页 https://github.com/rayneharper/SimLab）
+- 分支：`master`（主线）+ 历史 `step4-live-page` / `step5-episode`；tag `v0.1-pass`
+- `runs/`、`*.db`、`__pycache__` 等由 `.gitignore` 排除；跟踪体积约 2.9M
+- 日常同步：`cd /work/wuyuxuan/simlab && git push origin master`；
+  新 tag 用 `git push origin --tags`
+- 过程记录在 `docs/`（+ `docs/reference/`），代码与环境事实以本文件为准
+
 ## 判定口径（写入文档与代码）
 
 - 单局：`done` 且 `OK == All` → success；`done` 但有失败 → partial；
