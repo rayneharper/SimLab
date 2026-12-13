@@ -70,6 +70,12 @@ GUI 控制模式下，顶部 **Batch** 标签页可可视化配置种子范围/�
 过程记录见 [`docs/`](docs/README.md)，首要阅读顺序：
 `docs/SimLab新会话启动指南.md` → `docs/SimLab项目交接文档.md` → `CLAUDE.md`。
 
+## 备份
+
+- 私有仓库：`git@github.com:rayneharper/SimLab.git`（2026-12-13 首次全量备份）
+- 分支：`master`（主线）、`step4-live-page` / `step5-episode`（历史里程碑）；tag `v0.1-pass`
+- `runs/`、`*.db` 等大/派生文件不入库；仓库跟踪体积约 2.9M
+
 ## 边界与说明
 
 - `/work/wuyuxuan/baseline` 为**只读参考**，未纳入本仓库；
