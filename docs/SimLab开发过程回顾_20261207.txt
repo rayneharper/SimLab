@@ -1,0 +1,200 @@
+SimLab 项目开发过程回顾
+（记录日期：2026-12-07，依据交接文档、启动指南和 git 历史核实）
+
+============================================================
+阶段 0：立项与环境摸底（约 2026-10 中下旬）
+============================================================
+
+- 确定课程大作业选题：不改进机器人算法，而是把现有的智慧零售仿真做成
+  可「一键发起、全程可观测、结果可判定、数据可追溯」的实验平台 SimLab。
+- 产出四份前置文档：可行性分析（环境实测）、开发操作指南（12 步路线）、
+  最终交付形态、交接文档。
+- 摸清被测系统：Client/Server 镜像、ROS2 话题契约、启动先后顺序坑
+  （Client 订阅是 VOLATILE，必须先订后发）、单局 1 件约 5–8 分钟、
+  4 张 3090 共享且常被占用等。
+- 确立工程约定：不改 baseline 和镜像代码、只用话题交互、/usr/bin/python3、
+  pytest、fixtures 离线开发。
+
+============================================================
+阶段 1：Step 1 — 契约样本采集（2026-10-30）
+============================================================
+
+- 写 tools/capture_samples.py，手工起一局真实仿真（seed=23、1 件 product_001），
+  完整采集 312.6 秒。
+- 固化出 tests/fixtures/：status 1340 条（约 4.3Hz）、event 36 条、task 1 条、
+  global_map 1 条（45 件商品）。
+- 发现：原始 /diag/event 不带时间戳（桥里改用接收时间 rx_mono）。
+
+============================================================
+阶段 2：Step 2 — ROS Bridge
+============================================================
+
+- core/ros_bridge.py：后台线程订阅 6 个话题，对外只暴露不可变 Snapshot；
+  轨迹 3cm 去重、雷达极坐标转世界系、2 秒无 status 判断线、延迟导入 rclpy/PyQt。
+- 配 fake_publisher.py（无 GPU 模拟发布/断线）和 bridge_smoke.py。
+- 13 项单测；验证断线 2 秒内识别、重启后自动重连。
+
+============================================================
+阶段 3：Step 3 — 数据层
+============================================================
+
+- storage/schema.sql：runs / tasks / telemetry / events 四表 + 索引。
+- storage/dao.py：线程安全、WAL、批量写入、CSV 导出。
+- 14 项单测；用 Step 1 真实样本灌库验证；2 万条 telemetry 写入仅 0.089 秒。
+- 累计 27 passed。
+
+============================================================
+阶段 4：Step 4 — 最小 Live 页 + 离线回放（2026-11-26）
+============================================================
+
+- core/replay_source.py：读 fixtures 产出同构快照，支持 --fake 和倍速，
+  无仿真离线开发。
+- ui/ + main.py：2D 地图、位姿、轨迹、状态栏、任务面板、事件流、连接灯，
+  30Hz 刷新。
+- 新增 tools/ui_smoke.py（离屏截图）、tools/live_smoke.py（实时观测记录）。
+- 真实 1 件局联调：5.0Hz、done + 1/1、36 事件、轨迹 349 点、0 解析错误；
+  停 Client 后 2.1 秒显示断线；并做过一次 MuJoCo + SimLab 并排的可见窗口演示。
+- 单测达到 42 passed；证据归档 runs/live_smoke_20261126/（summary + 29 张截图）；
+  首次提交 226b345（32 个文件，+4749 行）。
+
+============================================================
+阶段 5：文档交接（2026-11-28）
+============================================================
+
+- 更新交接文档，编写《新会话启动指南》：把环境事实、已知坑、Step 5 方案、
+  启动配方全部固化，供新会话续接。
+
+============================================================
+阶段 6：今天（2026-12-07，本会话）
+============================================================
+
+- 按手工配方实际启动了一套演示（Client + Server + SimLab 界面）：
+  发现 GPU 0 已被占满，改用 GPU 3；还踩到一个新坑——--gpus device=3 后
+  容器内应设 CUDA_VISIBLE_DEVICES=0，否则报 “No CUDA GPUs are available”，
+  已解决并跑通。
+- 用户确认任务执行完成、关闭了两个界面。但这局没有归档，
+  因为自动归档属于尚未实现的 Step 5/6。
+
+============================================================
+当前定位
+============================================================
+
+Step 1–4 完成，Step 5（编排器 MVP）未开始；
+到 Step 7（Results 页 + 导出）打 v0.1-pass 即达及格线。
+
+开发方法一直是：每步先给方案 → 确认 → 实现 → pytest → 真实 1 件局验证
+→ 归档证据 → 小步提交。
+
+============================================================
+阶段 7：Step 8 批量 + Step 8b GUI 一键起停（2026-12-11）
+============================================================
+
+【Step 8 批量 CLI（已提交 92e2abb）】
+- core/run_episode.py：把 episode_smoke 的单局链路抽成 run_one_episode()
+  返回 EpisodeResult，供 CLI 与批量复用。
+- core/batch.py：BatchRunner 串行队列；crashed/timeout/failed 重试 1 次，
+  success/partial/aborted 不重试；aborted（中断）直接停批；parse_seeds。
+- tools/batch_smoke.py：--seeds 11-13 --tasks product_001 一条命令跑多局。
+- tests/test_batch.py 15 项，总计 103 passed。
+- 真实批量：seed 11 success(1/1, 700.9s, 19.56m)；seed 12 机器人卡死障碍物，
+  人工 Ctrl+C → aborted(382s) 正常落库清理；seed 13 未跑（中断停批）。
+- 发现：卡死一局不打断要等 40min 超时且会自动重试一次 → 记为已知缺陷。
+
+【Step 8b GUI 一键起停（未提交）】
+- core/runner.py：EpisodeRunner 线程化单局执行器（GUI/CLI 共用）；
+  RosBridge 跨局复用；外层守门超时强制收尾（补上 Step 8 发现的缺口）。
+- ui/run_panel.py：左停靠「运行控制」——seed + 订单（支持中文/拼音，
+  中文逗号自动归一）+ 启动/停止 + 实时状态行。
+- main.py：默认控制模式（桥不预启动）；--attach 保留旧"只观察"；--fake 回放；
+  QLockFile 单实例锁。run_simlab.sh + 桌面 SimLab.desktop 双击启动。
+- 离屏验收：面板、中文输入、空闲时"未连接"文案均正常。
+
+【真实验收中发现并修复的问题（5 个）】
+1. 地图障碍物显示的是上一局布局 → 控制模式启动清空；运行期按运行时 XML
+   的 (mtime_ns, size) 变化实时重载（Server 开局 2-3s 后写入）。
+2. 点停止后第二局无轨迹/进度（根因）：RclpyProbe.close() 无条件
+   rclpy.shutdown()，把 GUI 常驻共享的 rclpy 上下文（桥）一并杀死，
+   日志特征 ExternalShutdownException。改为探针只按需 init、永不 shutdown。
+3. 残留 Client 容器让探针 1s 误判 ClientReady → Server 抢先发布、任务丢失
+   → 无数据。开局前 docker rm -f 所有 simlab_* 残留，并等 DDS 残留订阅者
+   消失（基线=桥是否常驻，≤20s）。桥常驻后探针阈值动态为 2。
+4. 进程被杀遗留 outcome='running' 脏记录 → 下一局开局自动标 aborted
+   （Storage.mark_stale_runs_aborted）。
+5. 多开图标并发实例互相踩 → 单实例锁。
+
+【当前定位（2026-12-11）】
+Step 1-8b 完成，112 项单测通过；v0.1-pass 已打（d0b3a2f），Step 8 已提交
+（92e2abb），Step 8b 修复改动尚未提交。已知缺陷：无卡死检测（40min 超时）、
+headless/EGL 未验证、仓库无 remote。下一步候选：Step 9 回放、Batch GUI 页、
+卡死检测、headless 实测。
+
+============================================================
+阶段 8：GPU 选卡/预检、结束冻结计时、订单按词解析（2026-12-13）
+============================================================
+
+【问题 1：点启动约 30 秒后 crashed】
+- 现象：桌面图标启动，设好 seed/订单点启动，约 30s 后界面显示 crashed。
+- 定位：runs/20261213_105830_75 与 105926_75 的 server.log 均为
+  RuntimeError: CUDA error: out of memory（3DGS gs_renderer.to_cuda）。
+- 根因：GUI 默认 GPU 0，而 GPU 0 已 23.5/24.5GB 被他人 ComfyUI 占满；
+  GPU 3 仅用 15.3GB，空闲约 9.2GB。用 GPU 3 单独起 Server 验证稳定。
+- 修复（6e0769c）：
+  1) run_simlab.sh 未指定 SIMLAB_GPU 时自动选空闲显存最多的卡；
+  2) EpisodeRunner.start() 预检显存 <6000MB 直接中文报错；
+  3) 新增 2 条单测。手动固定：SIMLAB_GPU=N。
+
+【问题 2：一局结束后右上角时长/断线继续计时】
+- 根因：桥跨局常驻，最后一条 status 仍在快照；时长按首条 status 起算、
+  断线按最后一条 status 的年龄，结束后继续增长。
+- 修复（c080efe）：ui/main_window.py 局结束（含异常/中止）后定格时长并
+  显示「仿真已结束」，下一局 _on_run_started 重置。
+
+【问题 3：中文订单 可乐 会下发整类 5 件】
+- 根因：Server 的 SUPERMARKET_TASKS 写品类名=整类 5 件、写 body 名=1 件；
+  中文品类 Server 不认识会启动失败。
+- 修复（2dd3412）：新增 core/orders.py + data/product_catalog.json
+  （tools/dump_product_catalog.py 从 supermarket_sorting:server 镜像的
+  retail_competition_layout.json 导出）。GUI 每个逗号词解析成一件具体 body：
+  支持中文/拼音/product_xxx；同品类重复取不同 body；未知项面板中文提示；
+  新增 13 条单测。
+
+【当前定位（2026-12-13）】
+Step 1-8b + 阶段 8 三项修复完成，127 项单测通过；HEAD 501462c（docs 同步；
+代码提交 2dd3412），tag v0.1-pass=d0b3a2f，工作区干净。仓库仍无 remote。已知缺陷：
+无卡死检测（40min 超时）、headless/EGL 未验证。下一步候选：Step 9 回放、
+Batch GUI 页、卡死检测、headless 实测。
+
+============================================================
+阶段 9：自动批量压测 + 卡死检测（2026-12-13，提交 cae9b37 / 759f44e）
+============================================================
+
+目标：在已有批量 CLI（Step 8）之上补齐「一键批量压测」：可视化入口、统计、
+提前中止卡死。范围经确认：GUI 批量页 + CLI 增强 + 卡死检测（新 outcome）。
+
+【模块 1：批量统计 core/batch_stats.py（纯逻辑）】
+- compute_stats(BatchSummary|records) → BatchStats：尝试级与按局最终级 outcome、
+  成功率、耗时 min/中位/max、路径中位、重试/卡死数、逐 seed 明细。
+- attempt_rows()/write_attempts_csv() 导出尝试级 CSV；summary_lines() 文本摘要。
+- tests/test_batch_stats.py 12 项，全绿。
+
+【模块 2：卡死检测 core/stuck.py + 接线】
+- 依据真实 phase：应移动=nav->*/global-nav->shelf/creep-in；豁免 global-scan-*、
+  deploy*、close/lift/place/retreat/done。连续 180s 位移<0.15m 且进度未变即触发。
+- EpisodeRunner 起 2s 监控线程读桥快照，命中 request_stop()；judge_run(stuck=)
+  返回新 outcome=stuck；interrupted=False；RETRYABLE_OUTCOMES 加 stuck（重试1次）。
+- 真实 fixture 标定：seed=23 成功局零误判，导航相位最长静止约 10s。
+- 新增 stuck 23 项 + judge 2 + batch 1 + runner 接线 2。
+
+【模块 3：批量 GUI ui/batch_page.py + 主窗口 Batch Tab】
+- BatchWorker(QThread) 驱动 BatchRunner，复用同一 EpisodeRunner（Live 页实时）；
+  进度/日志/结果表；与单局面板互斥（RunPanel.set_locked）；关窗先停批量。
+- tools/ui_batch_smoke.py 假 runner 离屏冒烟通过（3/3、3 行、成功率 67%）。
+
+【模块 4：CLI 增强 tools/batch_smoke.py】
+- --auto-gpu（core.runner.pick_free_gpu，实测选到 GPU 3）、--csv、结尾统计摘要。
+- pick_free_gpu +4 单测。
+
+【验证与定位】
+- 全量 171 passed（127 + 28）；文档已更新（CLAUDE.md、交接文档、启动指南、本回顾）。
+- 用户已于 2026-12-13 真机试跑批量压测，未发现大问题；headless/EGL 未验证。
+- 本轮改动已提交：cae9b37（core/tests）、759f44e（ui/tools/CLAUDE.md）。
