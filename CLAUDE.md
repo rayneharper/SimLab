@@ -183,6 +183,25 @@
 - 单测 `tests/test_runner.py` 用假 launcher/probe/bridge + `preflight=lambda: None`，
   不碰 docker/DDS；离屏 UI 冒烟 `tools/ui_run_smoke.py`。
 
+## 2026-12-13 修复/增强事实（提交 6e0769c / c080efe / 2dd3412）
+
+- **GPU 自动选卡 + 显存预检**：`run_simlab.sh` 未指定 `SIMLAB_GPU` 时，用
+  `nvidia-smi` 选当前空闲显存最多的 GPU；`EpisodeRunner.start()` 在启动前预检，
+  空闲不足 6000MB 直接抛中文 `RuntimeError`（面板显示原因）。
+  背景：GPU 0 常被其他用户（ComfyUI/VLLM）占满，Server 加载 3DGS 时
+  `CUDA out of memory`，约 20–30 秒后才表现为 `crashed / server exited`。
+  手动指定：`SIMLAB_GPU=N ./run_simlab.sh`。
+- **结束冻结计时**：桥跨局常驻，局结束后最后一条 status 仍在快照里，原「时长」
+  与「断线 Xs」会持续增长。`ui/main_window.py` 现在在本局结束（含异常/中止）后
+  定格时长并显示「仿真已结束」，下一局 `_on_run_started` 重置。
+- **订单按词解析成单件**：`core/orders.py` + `data/product_catalog.json`
+  （由 `tools/dump_product_catalog.py` 从 `supermarket_sorting:server` 镜像导出）。
+  GUI 每个逗号词 = 一件具体 body；支持中文（可乐/荷味道/薯片…）、拼音
+  （kele…）、以及 `product_xxx`；同品类重复自动取不同 body；未知项在面板
+  给中文提示。**Server 语义**：`SUPERMARKET_TASKS` 写 body 名 = 1 件，
+  写品类名 = 整类 5 件；中文品类 Server 不认识会启动失败。镜像更新后重跑
+  `tools/dump_product_catalog.py` 刷新目录。单测 **127 passed**。
+
 ## 判定口径（写入文档与代码）
 
 - 单局：`done` 且 `OK == All` → success；`done` 但有失败 → partial；
@@ -197,8 +216,10 @@ simlab/
 ├── main.py
 ├── compose.yaml
 ├── CLAUDE.md
-├── ui/            # PyQt5 页面
-├── core/          # ros_bridge / telemetry / episode / judge / metrics
+├── ui/            # PyQt5 页面（live / results / run_panel）
+├── core/          # ros_bridge / replay_source / episode / judge /
+│                  # recorder / runner / batch / orders（订单解析）
+├── data/          # product_catalog.json（镜像导出的 body↔品类目录）
 ├── storage/       # schema.sql / dao.py
 ├── launcher/      # docker compose 封装
 ├── tools/         # capture_samples / smoke 脚本
@@ -240,3 +261,5 @@ simlab/
       `run_simlab.sh` + 桌面 `SimLab.desktop`；真实 GUI 起停已验收；
       修复：探针误关共享 rclpy、残留容器污染就绪判据、脏 running 记录、
       障碍物布局滞后、单实例锁；单测共 **112 passed**）
+- [x] 2026-12-13：GPU 自动选卡/显存预检、一局结束冻结计时、订单按词解析成
+      单件（提交 `6e0769c` / `c080efe` / `2dd3412`；单测 **127 passed**）
