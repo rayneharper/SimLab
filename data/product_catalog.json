@@ -1,0 +1,321 @@
+{
+  "source_image": "supermarket_sorting:server",
+  "source_path": "/workspace/supermarket_sorting_task/examples/supermarket_sorting/retail_competition_layout.json",
+  "products": [
+    {
+      "body": "product_001",
+      "kind": "sanmingzhi",
+      "shelf": "A",
+      "level": "L1",
+      "column": "C1"
+    },
+    {
+      "body": "product_002",
+      "kind": "heweidao",
+      "shelf": "A",
+      "level": "L1",
+      "column": "C2"
+    },
+    {
+      "body": "product_003",
+      "kind": "shupian",
+      "shelf": "A",
+      "level": "L1",
+      "column": "C3"
+    },
+    {
+      "body": "product_004",
+      "kind": "zhijin",
+      "shelf": "A",
+      "level": "L2",
+      "column": "C1"
+    },
+    {
+      "body": "product_005",
+      "kind": "maidong",
+      "shelf": "A",
+      "level": "L2",
+      "column": "C2"
+    },
+    {
+      "body": "product_006",
+      "kind": "maidong",
+      "shelf": "A",
+      "level": "L2",
+      "column": "C3"
+    },
+    {
+      "body": "product_007",
+      "kind": "kouxiangtang",
+      "shelf": "A",
+      "level": "L3",
+      "column": "C1"
+    },
+    {
+      "body": "product_008",
+      "kind": "pingguo",
+      "shelf": "A",
+      "level": "L3",
+      "column": "C2"
+    },
+    {
+      "body": "product_009",
+      "kind": "chengzi",
+      "shelf": "A",
+      "level": "L3",
+      "column": "C3"
+    },
+    {
+      "body": "product_010",
+      "kind": "sanmingzhi",
+      "shelf": "B",
+      "level": "L1",
+      "column": "C1"
+    },
+    {
+      "body": "product_011",
+      "kind": "heweidao",
+      "shelf": "B",
+      "level": "L1",
+      "column": "C2"
+    },
+    {
+      "body": "product_012",
+      "kind": "shupian",
+      "shelf": "B",
+      "level": "L1",
+      "column": "C3"
+    },
+    {
+      "body": "product_013",
+      "kind": "zhijin",
+      "shelf": "B",
+      "level": "L2",
+      "column": "C1"
+    },
+    {
+      "body": "product_014",
+      "kind": "maidong",
+      "shelf": "B",
+      "level": "L2",
+      "column": "C2"
+    },
+    {
+      "body": "product_015",
+      "kind": "kele",
+      "shelf": "B",
+      "level": "L2",
+      "column": "C3"
+    },
+    {
+      "body": "product_016",
+      "kind": "kouxiangtang",
+      "shelf": "B",
+      "level": "L3",
+      "column": "C1"
+    },
+    {
+      "body": "product_017",
+      "kind": "pingguo",
+      "shelf": "B",
+      "level": "L3",
+      "column": "C2"
+    },
+    {
+      "body": "product_018",
+      "kind": "chengzi",
+      "shelf": "B",
+      "level": "L3",
+      "column": "C3"
+    },
+    {
+      "body": "product_019",
+      "kind": "sanmingzhi",
+      "shelf": "C",
+      "level": "L1",
+      "column": "C1"
+    },
+    {
+      "body": "product_020",
+      "kind": "heweidao",
+      "shelf": "C",
+      "level": "L1",
+      "column": "C2"
+    },
+    {
+      "body": "product_021",
+      "kind": "shupian",
+      "shelf": "C",
+      "level": "L1",
+      "column": "C3"
+    },
+    {
+      "body": "product_022",
+      "kind": "zhijin",
+      "shelf": "C",
+      "level": "L2",
+      "column": "C1"
+    },
+    {
+      "body": "product_023",
+      "kind": "maidong",
+      "shelf": "C",
+      "level": "L2",
+      "column": "C2"
+    },
+    {
+      "body": "product_024",
+      "kind": "kele",
+      "shelf": "C",
+      "level": "L2",
+      "column": "C3"
+    },
+    {
+      "body": "product_025",
+      "kind": "kouxiangtang",
+      "shelf": "C",
+      "level": "L3",
+      "column": "C1"
+    },
+    {
+      "body": "product_026",
+      "kind": "pingguo",
+      "shelf": "C",
+      "level": "L3",
+      "column": "C2"
+    },
+    {
+      "body": "product_027",
+      "kind": "chengzi",
+      "shelf": "C",
+      "level": "L3",
+      "column": "C3"
+    },
+    {
+      "body": "product_028",
+      "kind": "sanmingzhi",
+      "shelf": "D",
+      "level": "L1",
+      "column": "C1"
+    },
+    {
+      "body": "product_029",
+      "kind": "heweidao",
+      "shelf": "D",
+      "level": "L1",
+      "column": "C2"
+    },
+    {
+      "body": "product_030",
+      "kind": "shupian",
+      "shelf": "D",
+      "level": "L1",
+      "column": "C3"
+    },
+    {
+      "body": "product_031",
+      "kind": "zhijin",
+      "shelf": "D",
+      "level": "L2",
+      "column": "C1"
+    },
+    {
+      "body": "product_032",
+      "kind": "kele",
+      "shelf": "D",
+      "level": "L2",
+      "column": "C2"
+    },
+    {
+      "body": "product_033",
+      "kind": "kele",
+      "shelf": "D",
+      "level": "L2",
+      "column": "C3"
+    },
+    {
+      "body": "product_034",
+      "kind": "kouxiangtang",
+      "shelf": "D",
+      "level": "L3",
+      "column": "C1"
+    },
+    {
+      "body": "product_035",
+      "kind": "pingguo",
+      "shelf": "D",
+      "level": "L3",
+      "column": "C2"
+    },
+    {
+      "body": "product_036",
+      "kind": "chengzi",
+      "shelf": "D",
+      "level": "L3",
+      "column": "C3"
+    },
+    {
+      "body": "product_037",
+      "kind": "sanmingzhi",
+      "shelf": "E",
+      "level": "L1",
+      "column": "C1"
+    },
+    {
+      "body": "product_038",
+      "kind": "heweidao",
+      "shelf": "E",
+      "level": "L1",
+      "column": "C2"
+    },
+    {
+      "body": "product_039",
+      "kind": "shupian",
+      "shelf": "E",
+      "level": "L1",
+      "column": "C3"
+    },
+    {
+      "body": "product_040",
+      "kind": "zhijin",
+      "shelf": "E",
+      "level": "L2",
+      "column": "C1"
+    },
+    {
+      "body": "product_041",
+      "kind": "maidong",
+      "shelf": "E",
+      "level": "L2",
+      "column": "C2"
+    },
+    {
+      "body": "product_042",
+      "kind": "kele",
+      "shelf": "E",
+      "level": "L2",
+      "column": "C3"
+    },
+    {
+      "body": "product_043",
+      "kind": "kouxiangtang",
+      "shelf": "E",
+      "level": "L3",
+      "column": "C1"
+    },
+    {
+      "body": "product_044",
+      "kind": "pingguo",
+      "shelf": "E",
+      "level": "L3",
+      "column": "C2"
+    },
+    {
+      "body": "product_045",
+      "kind": "chengzi",
+      "shelf": "E",
+      "level": "L3",
+      "column": "C3"
+    }
+  ]
+}

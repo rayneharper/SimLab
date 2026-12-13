@@ -22,6 +22,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from core.orders import resolve_order
 from core.runner import EpisodeResult, RunnerStatus
 
 
@@ -77,7 +78,11 @@ class RunPanel(QWidget):
         self.state_label.setWordWrap(True)
         self.state_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
 
-        hint = QLabel("订单支持中文/拼音，多件逗号分隔；点击启动后自动起/停容器。")
+        gpu = getattr(runner, "gpu_device", None)
+        gpu_text = f"GPU {gpu} · " if gpu is not None else ""
+        hint = QLabel(
+            f"{gpu_text}中文/拼音每个词代表 1 件，多件用逗号分隔（如 可乐,薯片）；"
+            "也可直接写 product_xxx。")
         hint.setStyleSheet("color: gray;")
         hint.setWordWrap(True)
 
@@ -111,12 +116,20 @@ class RunPanel(QWidget):
 
         tasks = normalize_tasks(self.tasks_edit.text())
         if not tasks:
-            self._set_error("请填写订单（如 product_001 或中文品类名）。")
+            self._set_error("请填写订单（如 可乐 或 product_001）。")
+            return
+        # 每个逗号词解析成一件具体 body：中文/拼音品类都只取该品类的一件，
+        # 避免 Server 把品类名展开成整类 5 件。
+        try:
+            resolved = resolve_order(tasks)
+        except ValueError as exc:
+            self._set_error(str(exc))
             return
         self.tasks_edit.setText(tasks)
+        self.tasks_edit.setToolTip(f"将下发：{resolved}")
 
         try:
-            self._runner.start(seed=self.seed_spin.value(), tasks=tasks)
+            self._runner.start(seed=self.seed_spin.value(), tasks=resolved)
         except RuntimeError as exc:
             self._set_error(str(exc))
             return
